@@ -683,20 +683,35 @@ function handleBlacklistList(array $params): void
     apiRespond($data);
 }
 
+// 解析黑名单请求体中的 ips 参数：支持字符串数组或分隔文本，
+// 允许省略或留空（留空表示仅按邮箱匹配）；返回 validateBlacklistIpsInput() 的结果
+function apiBlacklistIpsInput(): array
+{
+    $raw = apiBody()['ips'] ?? [];
+    if (is_string($raw)) {
+        $raw = splitBlacklistIpsInput($raw);
+    } elseif (is_array($raw)) {
+        $raw = array_values(array_filter($raw, 'is_string'));
+    } else {
+        $raw = [];
+    }
+    return validateBlacklistIpsInput($raw);
+}
+
 function handleBlacklistCreate(array $params): void
 {
     $email = apiString('email', '', 254);
-    $ips = array_values(array_filter((array)(apiBody()['ips'] ?? []), 'is_string'));
+    $ipsInput = apiBlacklistIpsInput();
     $reason = apiString('reason', '', 255);
 
     if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
         apiError(422, 'validation_failed', '电子邮箱地址格式不正确。');
     }
-    if (normalizeBlacklistIps($ips) === []) {
-        apiError(422, 'validation_failed', 'IP 地址列表为空或均不合法。');
+    if (isset($ipsInput['error'])) {
+        apiError(422, 'validation_failed', $ipsInput['error']);
     }
 
-    $result = createBlacklistEntry($email, $ips, $reason);
+    $result = createBlacklistEntry($email, $ipsInput['ips'], $reason);
     if (isset($result['error'])) {
         apiError(409, 'duplicate', $result['error']);
     }
@@ -708,17 +723,17 @@ function handleBlacklistCreate(array $params): void
 function handleBlacklistUpdate(array $params): void
 {
     $id = (int)($params['id'] ?? 0);
-    $ips = array_values(array_filter((array)(apiBody()['ips'] ?? []), 'is_string'));
+    $ipsInput = apiBlacklistIpsInput();
     $reason = apiString('reason', '', 255);
 
     if (getBlacklistEntry($id) === null) {
         apiError(404, 'not_found', '黑名单条目不存在。');
     }
-    if (normalizeBlacklistIps($ips) === []) {
-        apiError(422, 'validation_failed', 'IP 地址列表为空或均不合法。');
+    if (isset($ipsInput['error'])) {
+        apiError(422, 'validation_failed', $ipsInput['error']);
     }
 
-    updateBlacklistEntry($id, $ips, $reason);
+    updateBlacklistEntry($id, $ipsInput['ips'], $reason);
     apiRespond(getBlacklistEntry($id));
 }
 

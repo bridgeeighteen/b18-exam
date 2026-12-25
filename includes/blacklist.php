@@ -17,6 +17,49 @@ require_once __DIR__ . '/../includes/security.php';
 //   网页流程先经安全验证页（verify-device.php）采集后写入，再予以拦截；
 // - 检测次数超过 3 次时，安全验证页会强制尝试采集设备 IMEI（仅存哈希）。
 
+// 拆解管理面板表单中的 IP 文本框（支持换行、空白、英文 / 中文逗号与分号分隔），
+// 返回去除空白项后的原始 IP 字符串列表（允许为空列表）
+function splitBlacklistIpsInput(string $text): array
+{
+    $parts = preg_split('/[\s,，;；]+/', $text) ?: [];
+    return array_values(array_filter(array_map('trim', $parts), function ($value) {
+        return $value !== '';
+    }));
+}
+
+// 校验并收集表单 / API 提交的 IP 列表：允许留空（空列表表示仅按邮箱匹配）；
+// 若填写了无法识别的地址则返回错误，避免无效 IP 被静默忽略。
+// 返回 ['ips' => 合法的明文 IP 或已有 64 位哈希列表] 或 ['error' => 错误信息]
+function validateBlacklistIpsInput(array $raw): array
+{
+    $ips = [];
+    $invalid = [];
+    foreach ($raw as $value) {
+        if (!is_scalar($value)) {
+            continue;
+        }
+        $ip = trim((string)$value);
+        if ($ip === '') {
+            continue;
+        }
+        if (isIpHash($ip)) {
+            $ips[] = strtolower($ip);
+        } elseif (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            $ips[] = normalizeIpAddress($ip);
+        } else {
+            $invalid[] = $ip;
+        }
+    }
+
+    if ($invalid !== []) {
+        $shown = array_slice($invalid, 0, 3);
+        $suffix = count($invalid) > 3 ? ' 等' : '';
+        return ['error' => 'IP 地址格式不正确：' . implode('、', $shown) . $suffix];
+    }
+
+    return ['ips' => array_values(array_unique($ips))];
+}
+
 // 规范化 IP 列表（无副作用）：仅保留合法 IPv4 / IPv6 地址（或已有的 64 位哈希），
 // 明文 IP 转为 SHA-256 哈希并去重；返回的始终是哈希列表
 function normalizeBlacklistIps(array $raw): array

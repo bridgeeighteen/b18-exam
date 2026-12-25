@@ -348,8 +348,8 @@ CREATE TABLE `blacklist_devices` (
 | `GET /api/v1/candidates/{id}/paper?channel=forum` | 获取已生成的试卷（题目不含答案） |
 | `POST /api/v1/candidates/{id}/submissions` | 交卷计分，返回分数与邀请码 / 注册 Token（可选 `paper_id`，过期试卷返回 `409 stale_paper`） |
 | `GET /api/v1/matrix/usernames/{name}/availability` | 核验 Matrix 用户名是否可用（免考流程使用） |
-| `GET /api/v1/blacklist` · `POST /api/v1/blacklist` | 黑名单列表（筛选 `q`，条目含自动采集的 IP 与设备记录）/ 新建（请求体 `email` 必填，`ips` 支持多个 IP） |
-| `PUT /api/v1/blacklist/{id}` · `DELETE /api/v1/blacklist/{id}` | 更新（IP 列表与原因）/ 删除黑名单条目 |
+| `GET /api/v1/blacklist` · `POST /api/v1/blacklist` | 黑名单列表（筛选 `q`，条目含自动采集的 IP 与设备记录）/ 新建（请求体 `email` 必填，`ips` 可选，支持多个 IP，留空则仅匹配邮箱） |
+| `PUT /api/v1/blacklist/{id}` · `DELETE /api/v1/blacklist/{id}` | 更新（IP 列表与原因；`ips` 可留空以清空关联 IP）/ 删除黑名单条目 |
 
 考试流程中的候选人登记接口同样受作用域与限流保护；面向用户的网页流程（Turnstile 验证码与 OAuth 免考）保持不变。
 
@@ -370,7 +370,7 @@ CREATE TABLE `blacklist_devices` (
 - [x] 管理面板：数据统计、测试信息、题目管理（手动录入 / 编辑 / 删除 / Markdown 表格导入导出）、黑名单管理
 - [x] 管理面板双平台管理员校验（论坛 OAuth 路径需同时为论坛管理员与千万桥管理员）
 - [x] 系统 REST API（`/api/v1/...`，覆盖管理端与完整考试流程、API 密钥、作用域、限流、审计日志）
-- [x] 测试黑名单：按邮箱拉黑（支持关联多个 IP），命中时拒绝登记与交卷、自动记录访问 IP 哈希并累计检测次数；命中后先经安全验证页采集设备信息（UA / 位置，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）再拦截请求
+- [x] 测试黑名单：按邮箱拉黑（支持关联多个 IP，也可不填写 IP 仅按邮箱匹配），命中时拒绝登记与交卷、自动记录访问 IP 哈希并累计检测次数；命中后先经安全验证页采集设备信息（UA / 位置，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）再拦截请求
 - [x] IP 地址隐私：服务器数据库中所有 IP 地址信息仅保存 SHA-256 哈希（含历史数据自动迁移），不保存明文 IP；管理面板通过本地加密映射文件显示明文
 
 你也可以到 [Open Issues](https://codeberg.org/bridgeeighteen/b18-exam/issues) 页查看所有请求的功能（以及已知的问题）。

@@ -1024,7 +1024,7 @@ paths:
     post:
       tags: [blacklist]
       summary: 新建黑名单条目
-      description: 邮箱必填且不可修改（条目主键）；IP 列表支持 IPv4 / IPv6，写入前统一转为 SHA-256 哈希，库中不存明文 IP；检测到被拉黑邮箱时系统会自动补充访问者 IP 的哈希。命中黑名单时会自动采集设备记录（网页流程经安全验证页采集 UA / 位置，API 请求直接从 User-Agent 请求头记录）。
+      description: 邮箱必填且不可修改（条目主键）；IP 列表可选，支持 IPv4 / IPv6（可留空或省略，留空表示仅按邮箱匹配），写入前统一转为 SHA-256 哈希，库中不存明文 IP；检测到被拉黑邮箱时系统会自动补充访问者 IP 的哈希。命中黑名单时会自动采集设备记录（网页流程经安全验证页采集 UA / 位置，API 请求直接从 User-Agent 请求头记录）。
       security:
         - bearerAuth: [blacklist:write]
         - sessionAuth: []
@@ -1060,7 +1060,7 @@ paths:
     put:
       tags: [blacklist]
       summary: 更新黑名单条目
-      description: 更新 IP 列表与原因（可提交明文 IP 或已有 64 位哈希，均以 SHA-256 哈希存库）；邮箱作为条目主键不可修改。设备记录为命中时自动采集，仅可查看。
+      description: 更新 IP 列表与原因（可提交明文 IP 或已有 64 位哈希，均以 SHA-256 哈希存库；IP 列表可留空或省略，留空表示清空已关联 IP、仅按邮箱匹配）；邮箱作为条目主键不可修改。设备记录为命中时自动采集，仅可查看。
       security:
         - bearerAuth: [blacklist:write]
         - sessionAuth: []
@@ -1732,24 +1732,21 @@ components:
                 $ref: '#/components/schemas/BlacklistItem'
     BlacklistCreateRequest:
       type: object
-      required: [email, ips]
+      required: [email]
       properties:
         email: { type: string, format: email, maxLength: 254 }
         ips:
           type: array
-          minItems: 1
           items: { type: string, description: 合法 IPv4 / IPv6 地址（写入前转为 SHA-256 哈希） }
-          description: 至少一个合法 IP 地址；仅以 SHA-256 哈希存库
+          description: 可选，可为空数组或省略；留空表示仅按邮箱匹配，填写时仅以 SHA-256 哈希存库
         reason: { type: string, maxLength: 255, description: 可选 }
     BlacklistUpdateRequest:
       type: object
-      required: [ips]
       properties:
         ips:
           type: array
-          minItems: 1
           items: { type: string, description: 合法 IPv4 / IPv6 地址或已有的 64 位 SHA-256 哈希（明文 IP 写入前转为哈希） }
-          description: 至少一个合法 IP 地址或已有哈希；仅以 SHA-256 哈希存库
+          description: 可选，可为空数组或省略；留空表示清空已关联 IP、仅按邮箱匹配，填写时仅以 SHA-256 哈希存库
         reason: { type: string, maxLength: 255, description: 可选 }
     Stats:
       type: object

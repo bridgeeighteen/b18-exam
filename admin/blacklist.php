@@ -16,26 +16,52 @@ $pdo = getPDO();
 $message = isset($_GET['msg']) ? trim((string)$_GET['msg']) : '';
 $error = isset($_GET['err']) ? trim((string)$_GET['err']) : '';
 
-// 创建条目（服务端处理）
+$editing = isset($_GET['edit']) ? getBlacklistEntry(max(1, (int)$_GET['edit'])) : null;
+
+// 表单回显数据：编辑时显示条目当前值，校验失败时保留刚才填写的内容
+$formFromEditing = function (?array $entry): array {
+    if ($entry === null) {
+        return ['email' => '', 'ips' => '', 'reason' => ''];
+    }
+    return [
+        'email' => (string)$entry['email'],
+        'ips' => implode("\n", array_map('revealIpFromVault', $entry['ips'])),
+        'reason' => (string)($entry['reason'] ?? ''),
+    ];
+};
+$form = $formFromEditing($editing);
+
+// 创建条目（服务端处理，JavaScript 可用时由 admin.js 通过 API 异步提交）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['blacklist_action']) && $_POST['blacklist_action'] === 'create') {
+    $postedForm = [
+        'email' => trim((string)($_POST['email'] ?? '')),
+        'ips' => trim((string)($_POST['ips'] ?? '')),
+        'reason' => trim((string)($_POST['reason'] ?? '')),
+    ];
     if (!validateCSRFToken($_POST['csrf_token'] ?? null)) {
+        $form = $postedForm;
         $error = 'CSRF 验证失败，请刷新页面后重试。';
     } else {
-        $email = trim((string)($_POST['email'] ?? ''));
-        $ips = preg_split('/[\s,，;；]+/', (string)($_POST['ips'] ?? '')) ?: [];
-        $reason = trim((string)($_POST['reason'] ?? ''));
+        $email = $postedForm['email'];
+        $reason = $postedForm['reason'];
+        $ipsInput = validateBlacklistIpsInput(splitBlacklistIpsInput($postedForm['ips']));
 
         if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $form = $postedForm;
             $error = '电子邮箱地址格式不正确。';
-        } elseif (normalizeBlacklistIps($ips) === []) {
-            $error = 'IP 地址列表为空或均不合法。';
+        } elseif (isset($ipsInput['error'])) {
+            $form = $postedForm;
+            $error = $ipsInput['error'];
         } else {
+            $ips = $ipsInput['ips'];
             $result = createBlacklistEntry($email, $ips, $reason);
             if (isset($result['error'])) {
+                $form = $postedForm;
                 $error = $result['error'];
             } else {
                 auditLog($pdo, $admin['identity_label'], 'blacklist:create', '黑名单：' . strtolower($email), ['ips' => normalizeBlacklistIps($ips), 'reason' => $reason !== '' ? $reason : null]);
                 $message = '黑名单条目已创建。';
+                $form = $formFromEditing(null);
             }
         }
     }
@@ -43,22 +69,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['blacklist_action']) &
 
 // 更新条目（服务端处理）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['blacklist_action'], $_POST['blacklist_id']) && $_POST['blacklist_action'] === 'update') {
+    $entryId = max(1, (int)$_POST['blacklist_id']);
+    $entry = getBlacklistEntry($entryId);
+    if ($entry !== null) {
+        $editing = $entry;
+    }
+    $postedForm = [
+        'email' => $entry !== null ? (string)$entry['email'] : '',
+        'ips' => trim((string)($_POST['ips'] ?? '')),
+        'reason' => trim((string)($_POST['reason'] ?? '')),
+    ];
     if (!validateCSRFToken($_POST['csrf_token'] ?? null)) {
+        $form = $postedForm;
         $error = 'CSRF 验证失败，请刷新页面后重试。';
     } else {
-        $entryId = max(1, (int)$_POST['blacklist_id']);
-        $entry = getBlacklistEntry($entryId);
-        $ips = preg_split('/[\s,，;；]+/', (string)($_POST['ips'] ?? '')) ?: [];
-        $reason = trim((string)($_POST['reason'] ?? ''));
+        $reason = $postedForm['reason'];
+        $ipsInput = validateBlacklistIpsInput(splitBlacklistIpsInput($postedForm['ips']));
 
         if ($entry === null) {
             $error = '黑名单条目不存在。';
-        } elseif (normalizeBlacklistIps($ips) === []) {
-            $error = 'IP 地址列表为空或均不合法。';
+        } elseif (isset($ipsInput['error'])) {
+            $form = $postedForm;
+            $error = $ipsInput['error'];
         } else {
+            $ips = $ipsInput['ips'];
             updateBlacklistEntry($entryId, $ips, $reason);
             auditLog($pdo, $admin['identity_label'], 'blacklist:update', '黑名单：' . $entry['email'], ['ips' => normalizeBlacklistIps($ips), 'reason' => $reason !== '' ? $reason : null]);
             $message = '黑名单条目已更新。';
+            $editing = getBlacklistEntry($entryId);
+            $form = $formFromEditing($editing);
         }
     }
 }
@@ -76,14 +115,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['blacklist_action'], $
             deleteBlacklistEntry($entryId);
             auditLog($pdo, $admin['identity_label'], 'blacklist:delete', '黑名单：' . $entry['email']);
             $message = '黑名单条目已删除。';
+            if ($editing !== null && (int)$editing['id'] === $entryId) {
+                $editing = null;
+                $form = $formFromEditing(null);
+            }
         }
     }
 }
 
 $page = max(1, (int)($_GET['page'] ?? 1));
 $data = listBlacklistEntries(['q' => trim((string)($_GET['q'] ?? ''))], $page, 20);
-
-$editing = isset($_GET['edit']) ? getBlacklistEntry(max(1, (int)$_GET['edit'])) : null;
 
 $queryString = function (array $overrides) use ($data) {
     $params = array_merge(['q' => trim((string)($_GET['q'] ?? ''))], $overrides);
@@ -102,6 +143,7 @@ $queryString = function (array $overrides) use ($data) {
     <link rel="stylesheet" href="../vendor/twbs/bootstrap/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="../views/assets/css/noto-face.css">
     <link rel="stylesheet" href="../views/assets/css/tokens.css">
+    <meta name="csrf-token" content="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
 </head>
 <?php require './views/nav.php'; ?>
 <div class="page">
@@ -120,30 +162,31 @@ $queryString = function (array $overrides) use ($data) {
             <div class="card">
                 <div class="card-body">
                     <h5 class="card-title"><?php echo $editing !== null ? '编辑条目' : '新建条目'; ?></h5>
-                    <form method="post" action="blacklist.php">
+                    <div id="blacklist-form-feedback"></div>
+                    <form method="post" action="blacklist.php<?php echo $editing !== null ? '?edit=' . (int)$editing['id'] : ''; ?>" id="blacklist-form">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                         <input type="hidden" name="blacklist_action" value="<?php echo $editing !== null ? 'update' : 'create'; ?>">
                         <?php if ($editing !== null) : ?>
                             <input type="hidden" name="blacklist_id" value="<?php echo (int)$editing['id']; ?>">
                             <div class="form-section">
                                 <label for="email" class="form-label">邮箱</label>
-                                <input type="email" class="form-control" id="email" value="<?php echo htmlspecialchars($editing['email']); ?>" disabled>
+                                <input type="email" class="form-control" id="email" value="<?php echo htmlspecialchars($form['email']); ?>" disabled>
                                 <small class="form-text">邮箱作为条目主键，创建后不可修改。</small>
                             </div>
                         <?php else : ?>
                             <div class="form-section">
                                 <label for="email" class="form-label">邮箱 <span class="text-danger">*</span></label>
-                                <input type="email" class="form-control" id="email" name="email" maxlength="254" placeholder="被拉黑的邮箱地址" required>
+                                <input type="email" class="form-control" id="email" name="email" maxlength="254" placeholder="被拉黑的邮箱地址" value="<?php echo htmlspecialchars($form['email']); ?>" required>
                             </div>
                         <?php endif; ?>
                         <div class="form-section">
-                            <label for="ips" class="form-label">IP 地址</label>
-                            <textarea class="form-control" id="ips" name="ips" rows="4" placeholder="每行一个，或使用逗号分隔，支持多个 IP"><?php echo $editing !== null ? htmlspecialchars(implode("\n", array_map('revealIpFromVault', $editing['ips']))) : ''; ?></textarea>
+                            <label for="ips" class="form-label">IP 地址（可选）</label>
+                            <textarea class="form-control" id="ips" name="ips" rows="4" placeholder="每行一个，或使用逗号分隔，支持多个 IP；留空表示仅匹配邮箱"><?php echo htmlspecialchars($form['ips']); ?></textarea>
                             <small class="form-text">IPv4 / IPv6 均可，提交后仅以 SHA-256 哈希存库；管理面板通过本地加密映射显示明文（映射缺失时显示哈希）。留空则仅匹配邮箱；检测到被拉黑邮箱时系统会自动补充其访问 IP。</small>
                         </div>
                         <div class="form-section">
                             <label for="reason" class="form-label">原因</label>
-                            <input type="text" class="form-control" id="reason" name="reason" maxlength="255" value="<?php echo $editing !== null ? htmlspecialchars((string)$editing['reason']) : ''; ?>" placeholder="可选">
+                            <input type="text" class="form-control" id="reason" name="reason" maxlength="255" value="<?php echo htmlspecialchars($form['reason']); ?>" placeholder="可选">
                         </div>
                         <div class="d-flex gap-2">
                             <button type="submit" class="btn btn-primary flex-grow-1"><?php echo $editing !== null ? '保存修改' : '创建'; ?></button>
@@ -259,7 +302,7 @@ $queryString = function (array $overrides) use ($data) {
                                             <td><?php echo htmlspecialchars($entry['created_at']); ?></td>
                                             <td class="text-nowrap">
                                                 <a class="btn btn-sm btn-outline-secondary" href="?edit=<?php echo (int)$entry['id']; ?>">编辑</a>
-                                                <form method="post" action="blacklist.php" class="d-inline" onsubmit="return confirm('确定要删除该黑名单条目吗？删除后无法恢复。');">
+                                                <form method="post" action="blacklist.php" class="d-inline js-blacklist-delete" onsubmit="return confirm('确定要删除该黑名单条目吗？删除后无法恢复。');">
                                                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                                                     <input type="hidden" name="blacklist_action" value="delete">
                                                     <input type="hidden" name="blacklist_id" value="<?php echo (int)$entry['id']; ?>">

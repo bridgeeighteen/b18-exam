@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../includes/version.php';
         </footer>
     </div>
     <script src="../vendor/twbs/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="./views/assets/js/admin.js"></script>
 </body>
 
 </html>

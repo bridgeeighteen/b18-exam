@@ -344,4 +344,3 @@ $queryString = function (array $overrides) use ($filters) {
 </div>
 
 <?php require './views/footer.php'; ?>
-<script src="./views/assets/js/admin.js"></script>

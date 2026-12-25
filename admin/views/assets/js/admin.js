@@ -37,19 +37,47 @@
             options.body = JSON.stringify(params || {});
         }
 
-        return fetch(url, options).then(function (response) {
+        return fetch(url, options).catch(function () {
+            throw new Error('网络请求失败，请检查网络连接后重试。');
+        }).then(function (response) {
             if (response.status === 204) {
                 return null;
             }
-            return response.json().then(function (payload) {
-                if (!payload.ok) {
-                    var message = payload.data && payload.data.error ? payload.data.error.message : '请求失败。';
+            return response.text().then(function (text) {
+                var payload = null;
+                if (text) {
+                    try {
+                        payload = JSON.parse(text);
+                    } catch (error) {
+                        payload = null;
+                    }
+                }
+                if (!response.ok || !payload || !payload.ok) {
+                    var message = payload && payload.data && payload.data.error && payload.data.error.message
+                        ? payload.data.error.message
+                        : '请求失败（HTTP ' + response.status + '）。';
                     throw new Error(message);
                 }
                 return payload.data;
             });
         });
     }
+
+    function setFormBusy(form, busy) {
+        form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (button) {
+            button.disabled = busy;
+        });
+    }
+
+    // 管理面板表单防重复提交：提交后禁用提交按钮（确认框取消时不触发）
+    document.querySelectorAll('form[method="post"]:not([onsubmit]), form[method="POST"]:not([onsubmit])').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (event.defaultPrevented) {
+                return;
+            }
+            setFormBusy(form, true);
+        });
+    });
 
     // ---------- tests.php ----------
 
@@ -282,6 +310,228 @@
             document.getElementById('import-result').innerHTML = '';
             confirmButton.classList.add('d-none');
             clearButton.classList.add('d-none');
+        });
+    }
+
+    // ---------- keys.php ----------
+
+    var keyCreateForm = document.getElementById('key-create-form');
+    var keysFeedback = document.getElementById('keys-feedback');
+
+    var showKeysFeedback = function (type, message) {
+        if (!keysFeedback) {
+            return;
+        }
+        keysFeedback.innerHTML = '<div class="alert alert-' + type + ' mt-3" role="alert">' + escapeHtml(message) + '</div>';
+    };
+
+    var buildKeyRow = function (row) {
+        var tr = document.createElement('tr');
+        var scopes = String(row.scopes || '').split(',').filter(function (scope) {
+            return scope !== '';
+        });
+        var scopesHtml = scopes.map(function (scope) {
+            return '<span class="badge bg-light text-dark border">' + escapeHtml(scope) + '</span>';
+        }).join(' ');
+        tr.innerHTML = '<td>' + escapeHtml(row.name) + '</td>'
+            + '<td>' + scopesHtml + '</td>'
+            + '<td><span class="badge bg-success">启用</span></td>'
+            + '<td>' + escapeHtml(row.created_at) + '</td>'
+            + '<td>从未使用</td>'
+            + '<td class="text-nowrap">'
+            + '<form method="post" action="keys.php" class="d-inline js-key-action">'
+            + '<input type="hidden" name="csrf_token" value="' + escapeHtml(csrfToken()) + '">'
+            + '<input type="hidden" name="key_action" value="revoke">'
+            + '<input type="hidden" name="key_id" value="' + escapeHtml(row.id) + '">'
+            + '<button type="submit" class="btn btn-sm btn-outline-secondary">停用</button>'
+            + '</form> '
+            + '<form method="post" action="keys.php" class="d-inline js-key-action js-key-delete">'
+            + '<input type="hidden" name="csrf_token" value="' + escapeHtml(csrfToken()) + '">'
+            + '<input type="hidden" name="key_action" value="delete">'
+            + '<input type="hidden" name="key_id" value="' + escapeHtml(row.id) + '">'
+            + '<button type="submit" class="btn btn-sm btn-outline-danger">删除</button>'
+            + '</form>'
+            + '</td>';
+        var deleteForm = tr.querySelector('.js-key-delete');
+        if (deleteForm) {
+            deleteForm.onsubmit = function () {
+                return confirm('确定要删除该密钥吗？删除后无法恢复。');
+            };
+        }
+        return tr;
+    };
+
+    if (keyCreateForm) {
+        keyCreateForm.addEventListener('submit', function (event) {
+            if (event.defaultPrevented) {
+                return;
+            }
+            event.preventDefault();
+
+            var nameInput = keyCreateForm.querySelector('[name="name"]');
+            var expiryInput = keyCreateForm.querySelector('[name="expiry_days"]');
+            var scopes = [];
+            keyCreateForm.querySelectorAll('[name="scopes[]"]:checked').forEach(function (input) {
+                scopes.push(input.value);
+            });
+            if (scopes.length === 0) {
+                setFormBusy(keyCreateForm, false);
+                showKeysFeedback('danger', '请至少选择一个作用域。');
+                return;
+            }
+
+            if (keysFeedback) {
+                keysFeedback.innerHTML = '';
+            }
+            setFormBusy(keyCreateForm, true);
+            apiRequest('POST', '/keys', {
+                name: nameInput ? nameInput.value : '',
+                scopes: scopes,
+                expiry_days: expiryInput ? (parseInt(expiryInput.value, 10) || 0) : 0
+            }).then(function (data) {
+                var key = data && data.key ? String(data.key) : '';
+                var row = data && data.row ? data.row : null;
+                if (keysFeedback) {
+                    keysFeedback.innerHTML = '<div class="alert alert-primary mt-3" role="alert">'
+                        + '新密钥已创建，请立即复制保存（关闭本提示后无法再次查看）：<br>'
+                        + '<code class="d-block mt-2 user-select-all">' + escapeHtml(key) + '</code></div>';
+                }
+                if (nameInput) {
+                    nameInput.value = '';
+                }
+                if (expiryInput) {
+                    expiryInput.value = '0';
+                }
+                keyCreateForm.querySelectorAll('[name="scopes[]"]').forEach(function (input) {
+                    input.checked = false;
+                });
+                if (row) {
+                    var tbody = document.getElementById('keys-table-body');
+                    if (tbody) {
+                        if (tbody.querySelector('td[colspan]')) {
+                            tbody.innerHTML = '';
+                        }
+                        tbody.insertBefore(buildKeyRow(row), tbody.firstChild);
+                    }
+                }
+                setFormBusy(keyCreateForm, false);
+            }).catch(function (error) {
+                showKeysFeedback('danger', error.message);
+                setFormBusy(keyCreateForm, false);
+            });
+        });
+    }
+
+    document.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (!form || !form.classList || !form.classList.contains('js-key-action') || event.defaultPrevented) {
+            return;
+        }
+        event.preventDefault();
+
+        var actionInput = form.querySelector('[name="key_action"]');
+        var idInput = form.querySelector('[name="key_id"]');
+        if (!actionInput || !idInput) {
+            return;
+        }
+        var action = actionInput.value;
+        var keyId = idInput.value;
+        var request;
+        if (action === 'revoke' || action === 'enable') {
+            request = apiRequest('PATCH', '/keys/' + encodeURIComponent(keyId), { enabled: action === 'enable' });
+        } else if (action === 'delete') {
+            request = apiRequest('DELETE', '/keys/' + encodeURIComponent(keyId));
+        } else {
+            return;
+        }
+
+        setFormBusy(form, true);
+        request.then(function () {
+            var message = action === 'revoke' ? '密钥已停用。' : (action === 'enable' ? '密钥已启用。' : '密钥已删除。');
+            location.href = 'keys.php?msg=' + encodeURIComponent(message);
+        }).catch(function (error) {
+            alert(error.message);
+            setFormBusy(form, false);
+        });
+    });
+
+    // ---------- blacklist.php ----------
+
+    var blacklistForm = document.getElementById('blacklist-form');
+    if (blacklistForm) {
+        var blacklistFeedback = document.getElementById('blacklist-form-feedback');
+
+        var showBlacklistFeedback = function (message) {
+            if (!blacklistFeedback) {
+                return;
+            }
+            blacklistFeedback.innerHTML = '<div class="alert alert-danger mb-3" role="alert">' + escapeHtml(message) + '</div>';
+        };
+
+        blacklistForm.addEventListener('submit', function (event) {
+            if (event.defaultPrevented) {
+                return;
+            }
+            event.preventDefault();
+
+            var actionInput = blacklistForm.querySelector('[name="blacklist_action"]');
+            var idInput = blacklistForm.querySelector('[name="blacklist_id"]');
+            var emailInput = blacklistForm.querySelector('[name="email"]');
+            var ipsInput = blacklistForm.querySelector('[name="ips"]');
+            var reasonInput = blacklistForm.querySelector('[name="reason"]');
+            var action = actionInput ? actionInput.value : 'create';
+            var entryId = idInput ? idInput.value : '';
+
+            var ips = (ipsInput ? ipsInput.value : '').split(/[\s,，;；]+/).filter(function (value) {
+                return value.trim() !== '';
+            });
+            var payload = {
+                ips: ips,
+                reason: reasonInput ? reasonInput.value : ''
+            };
+            var method = 'POST';
+            var path = '/blacklist';
+            if (action === 'update' && entryId) {
+                method = 'PUT';
+                path = '/blacklist/' + encodeURIComponent(entryId);
+            } else {
+                payload.email = emailInput ? emailInput.value : '';
+            }
+
+            if (blacklistFeedback) {
+                blacklistFeedback.innerHTML = '';
+            }
+            setFormBusy(blacklistForm, true);
+            apiRequest(method, path, payload).then(function () {
+                var message = method === 'PUT' ? '黑名单条目已更新。' : '黑名单条目已创建。';
+                var url = 'blacklist.php?msg=' + encodeURIComponent(message);
+                if (method === 'PUT' && entryId) {
+                    url = 'blacklist.php?edit=' + encodeURIComponent(entryId) + '&msg=' + encodeURIComponent(message);
+                }
+                location.href = url;
+            }).catch(function (error) {
+                showBlacklistFeedback(error.message);
+                setFormBusy(blacklistForm, false);
+            });
+        });
+
+        document.querySelectorAll('.js-blacklist-delete').forEach(function (form) {
+            form.addEventListener('submit', function (event) {
+                if (event.defaultPrevented) {
+                    return;
+                }
+                event.preventDefault();
+                var idInput = form.querySelector('[name="blacklist_id"]');
+                if (!idInput) {
+                    return;
+                }
+                apiRequest('DELETE', '/blacklist/' + encodeURIComponent(idInput.value)).then(function () {
+                    location.reload();
+                }).catch(function (error) {
+                    alert(error.message);
+                    setFormBusy(form, false);
+                });
+            });
         });
     }
 

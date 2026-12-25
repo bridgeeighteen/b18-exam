@@ -197,4 +197,3 @@ $queryString = function (array $overrides) use ($filters, $channel) {
 </div>
 
 <?php require './views/footer.php'; ?>
-<script src="./views/assets/js/admin.js"></script>

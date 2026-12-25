@@ -15,23 +15,33 @@ $pdo = getPDO();
 $message = isset($_GET['msg']) ? trim((string)$_GET['msg']) : '';
 $error = isset($_GET['err']) ? trim((string)$_GET['err']) : '';
 $newKeyPlain = null;
+$keyForm = ['name' => '', 'scopes' => [], 'expiry_days' => 0];
 
 // 创建密钥（服务端处理，仅匹配创建表单，避免与列表中的停用 / 启用 / 删除表单相互触发）
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['key_action']) && $_POST['key_action'] === 'create') {
+    $postedForm = [
+        'name' => trim((string)($_POST['name'] ?? '')),
+        'scopes' => array_values(array_filter((array)($_POST['scopes'] ?? []), 'is_string')),
+        'expiry_days' => max(0, (int)($_POST['expiry_days'] ?? 0)),
+    ];
     if (!validateCSRFToken($_POST['csrf_token'] ?? null)) {
+        $keyForm = $postedForm;
         $error = 'CSRF 验证失败，请刷新页面后重试。';
     } else {
-        $name = trim((string)($_POST['name'] ?? ''));
-        $scopes = array_values(array_filter((array)($_POST['scopes'] ?? []), 'is_string'));
-        $expiryDays = max(0, (int)($_POST['expiry_days'] ?? 0));
+        $name = $postedForm['name'];
+        $scopes = $postedForm['scopes'];
+        $expiryDays = $postedForm['expiry_days'];
 
         if ($name === '') {
+            $keyForm = $postedForm;
             $error = '密钥名称不能为空。';
         } elseif ($scopes === []) {
+            $keyForm = $postedForm;
             $error = '请至少选择一个作用域。';
         } else {
             $result = createApiKey($name, $scopes, $expiryDays);
             if (isset($result['error'])) {
+                $keyForm = $postedForm;
                 $error = $result['error'];
             } else {
                 $newKeyPlain = $result['plain'];
@@ -93,6 +103,7 @@ $scopeLabels = [
     <link rel="stylesheet" href="../vendor/twbs/bootstrap/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="../views/assets/css/noto-face.css">
     <link rel="stylesheet" href="../views/assets/css/tokens.css">
+    <meta name="csrf-token" content="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
 </head>
 <?php require './views/nav.php'; ?>
 <div class="page">
@@ -111,31 +122,32 @@ $scopeLabels = [
             <code class="d-block mt-2 user-select-all"><?php echo htmlspecialchars($newKeyPlain); ?></code>
         </div>
     <?php endif; ?>
+    <div id="keys-feedback"></div>
 
     <div class="row g-3 mt-2">
         <div class="col-md-5">
             <div class="card">
                 <div class="card-body">
                     <h5 class="card-title">创建新密钥</h5>
-                    <form method="post" action="keys.php">
+                    <form method="post" action="keys.php" id="key-create-form">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                         <input type="hidden" name="key_action" value="create">
                         <div class="form-section">
                             <label for="name" class="form-label">名称</label>
-                            <input type="text" class="form-control" id="name" name="name" maxlength="50" placeholder="例如：论坛机器人" required>
+                            <input type="text" class="form-control" id="name" name="name" maxlength="50" placeholder="例如：论坛机器人" value="<?php echo htmlspecialchars($keyForm['name']); ?>" required>
                         </div>
                         <div class="form-section">
                             <label class="form-label">作用域</label>
                             <?php foreach ($scopeLabels as $scope => $label) : ?>
                                 <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" name="scopes[]" value="<?php echo htmlspecialchars($scope); ?>" id="scope_<?php echo htmlspecialchars($scope); ?>">
+                                    <input class="form-check-input" type="checkbox" name="scopes[]" value="<?php echo htmlspecialchars($scope); ?>" id="scope_<?php echo htmlspecialchars($scope); ?>"<?php echo in_array($scope, $keyForm['scopes'], true) ? ' checked' : ''; ?>>
                                     <label class="form-check-label" for="scope_<?php echo htmlspecialchars($scope); ?>"><?php echo htmlspecialchars($label); ?> <code><?php echo htmlspecialchars($scope); ?></code></label>
                                 </div>
                             <?php endforeach; ?>
                         </div>
                         <div class="form-section">
                             <label for="expiry_days" class="form-label">有效期（天）</label>
-                            <input type="number" class="form-control" id="expiry_days" name="expiry_days" min="0" max="3650" value="0">
+                            <input type="number" class="form-control" id="expiry_days" name="expiry_days" min="0" max="3650" value="<?php echo (int)$keyForm['expiry_days']; ?>">
                             <small class="form-text">0 表示不设置有效期。</small>
                         </div>
                         <button type="submit" class="btn btn-primary w-100">创建</button>
@@ -159,7 +171,7 @@ $scopeLabels = [
                                     <th scope="col">操作</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="keys-table-body">
                                 <?php if ($keys === []) : ?>
                                     <tr><td colspan="6" class="text-muted">暂无密钥</td></tr>
                                 <?php else : ?>
@@ -184,21 +196,21 @@ $scopeLabels = [
                                             <td><?php echo $key['last_used_at'] !== null ? htmlspecialchars($key['last_used_at']) : '从未使用'; ?></td>
                                             <td class="text-nowrap">
                                                 <?php if ($key['enabled'] && !$key['expired']) : ?>
-                                                    <form method="post" action="keys.php" class="d-inline">
+                                                    <form method="post" action="keys.php" class="d-inline js-key-action">
                                                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                                                         <input type="hidden" name="key_action" value="revoke">
                                                         <input type="hidden" name="key_id" value="<?php echo (int)$key['id']; ?>">
                                                         <button type="submit" class="btn btn-sm btn-outline-secondary">停用</button>
                                                     </form>
                                                 <?php elseif (!$key['expired']) : ?>
-                                                    <form method="post" action="keys.php" class="d-inline">
+                                                    <form method="post" action="keys.php" class="d-inline js-key-action">
                                                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                                                         <input type="hidden" name="key_action" value="enable">
                                                         <input type="hidden" name="key_id" value="<?php echo (int)$key['id']; ?>">
                                                         <button type="submit" class="btn btn-sm btn-outline-secondary">启用</button>
                                                     </form>
                                                 <?php endif; ?>
-                                                <form method="post" action="keys.php" class="d-inline" onsubmit="return confirm('确定要删除该密钥吗？删除后无法恢复。');">
+                                                <form method="post" action="keys.php" class="d-inline js-key-action" onsubmit="return confirm('确定要删除该密钥吗？删除后无法恢复。');">
                                                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCSRFToken()); ?>">
                                                     <input type="hidden" name="key_action" value="delete">
                                                     <input type="hidden" name="key_id" value="<?php echo (int)$key['id']; ?>">
