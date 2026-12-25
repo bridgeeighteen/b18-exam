@@ -993,7 +993,7 @@ paths:
     get:
       tags: [blacklist]
       summary: 黑名单列表
-      description: 按邮箱或原因关键词筛选，支持分页。每个条目含自动采集的 IP 列表与设备记录。
+      description: 按邮箱或原因关键词筛选，支持分页。每个条目含自动采集的 IP 哈希列表与设备记录。
       security:
         - bearerAuth: [blacklist:read]
         - sessionAuth: []
@@ -1024,7 +1024,7 @@ paths:
     post:
       tags: [blacklist]
       summary: 新建黑名单条目
-      description: 邮箱必填且不可修改（条目主键）；IP 列表支持 IPv4 / IPv6，检测到被拉黑邮箱时系统会自动补充访问者 IP。命中黑名单时会自动采集设备记录（网页流程经安全验证页采集 UA / 位置，API 请求直接从 User-Agent 请求头记录）。
+      description: 邮箱必填且不可修改（条目主键）；IP 列表支持 IPv4 / IPv6，写入前统一转为 SHA-256 哈希，库中不存明文 IP；检测到被拉黑邮箱时系统会自动补充访问者 IP 的哈希。命中黑名单时会自动采集设备记录（网页流程经安全验证页采集 UA / 位置，API 请求直接从 User-Agent 请求头记录）。
       security:
         - bearerAuth: [blacklist:write]
         - sessionAuth: []
@@ -1060,7 +1060,7 @@ paths:
     put:
       tags: [blacklist]
       summary: 更新黑名单条目
-      description: 更新 IP 列表与原因；邮箱作为条目主键不可修改。设备记录为命中时自动采集，仅可查看。
+      description: 更新 IP 列表与原因（可提交明文 IP 或已有 64 位哈希，均以 SHA-256 哈希存库）；邮箱作为条目主键不可修改。设备记录为命中时自动采集，仅可查看。
       security:
         - bearerAuth: [blacklist:write]
         - sessionAuth: []
@@ -1598,8 +1598,8 @@ components:
         actor: { type: string }
         action: { type: string }
         target: { type: string, nullable: true }
-        detail: { type: string, nullable: true }
-        ip: { type: string, nullable: true }
+        detail: { type: string, nullable: true, description: 补充信息（JSON，其中的 IP 字段仅存 SHA-256 哈希） }
+        ip: { type: string, nullable: true, description: 操作者 IP 的 SHA-256 哈希（不存明文） }
         created_at: { type: string }
     AuditList:
       allOf:
@@ -1690,8 +1690,8 @@ components:
         email: { type: string, description: 邮箱（小写，条目主键） }
         ips:
           type: array
-          items: { type: string, description: IPv4 / IPv6 地址 }
-          description: 关联的 IP 地址列表，检测到被拉黑邮箱时自动补充
+          items: { type: string, description: IP 地址的 SHA-256 哈希（64 位十六进制） }
+          description: 关联的 IP 地址 SHA-256 哈希列表（不存明文 IP），检测到被拉黑邮箱时自动补充
         detection_count: { type: integer, description: 累计检测次数（该邮箱或其任一 IP 被检测到的次数） }
         reason: { type: string, nullable: true }
         created_at: { type: string }
@@ -1738,8 +1738,8 @@ components:
         ips:
           type: array
           minItems: 1
-          items: { type: string }
-          description: 至少一个合法 IP 地址
+          items: { type: string, description: 合法 IPv4 / IPv6 地址（写入前转为 SHA-256 哈希） }
+          description: 至少一个合法 IP 地址；仅以 SHA-256 哈希存库
         reason: { type: string, maxLength: 255, description: 可选 }
     BlacklistUpdateRequest:
       type: object
@@ -1748,8 +1748,8 @@ components:
         ips:
           type: array
           minItems: 1
-          items: { type: string }
-          description: 至少一个合法 IP 地址
+          items: { type: string, description: 合法 IPv4 / IPv6 地址或已有的 64 位 SHA-256 哈希（明文 IP 写入前转为哈希） }
+          description: 至少一个合法 IP 地址或已有哈希；仅以 SHA-256 哈希存库
         reason: { type: string, maxLength: 255, description: 可选 }
     Stats:
       type: object

@@ -764,7 +764,23 @@ function listAuditLogs(array $filters, int $page, int $perPage): array
     $stmt = $db->prepare('SELECT * FROM audit_log' . $whereSql . ' ORDER BY id DESC LIMIT ? OFFSET ?');
     $stmt->execute(array_merge($params, [$perPage, ($page - 1) * $perPage]));
 
-    return ['items' => $stmt->fetchAll(), 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'pages' => (int)ceil($total / $perPage)];
+    $items = [];
+    foreach ($stmt->fetchAll() as $row) {
+        // 兼容迁移前可能残留的历史明文 IP，读取时顺带转换并回写
+        $fields = normalizeAuditLogFields(
+            $row['ip'] !== null ? (string)$row['ip'] : null,
+            $row['detail'] !== null ? (string)$row['detail'] : null
+        );
+        if ($fields['changed']) {
+            $db->prepare('UPDATE audit_log SET ip = ?, detail = ? WHERE id = ?')
+                ->execute([$fields['ip'], $fields['detail'], (int)$row['id']]);
+            $row['ip'] = $fields['ip'];
+            $row['detail'] = $fields['detail'];
+        }
+        $items[] = $row;
+    }
+
+    return ['items' => $items, 'total' => $total, 'page' => $page, 'per_page' => $perPage, 'pages' => (int)ceil($total / $perPage)];
 }
 
 // 系统信息（只读，不含任何敏感配置）

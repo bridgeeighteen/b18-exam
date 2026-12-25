@@ -177,7 +177,7 @@ function apiPaginationLinkHeader(int $page, int $perPage, int $pages): void
     header('Link: ' . implode(', ', $links));
 }
 
-// 写入审计日志
+// 写入审计日志（IP 地址仅存 SHA-256 哈希，详情中的 IP 字段同样转为哈希）
 function auditLog(PDO $db, string $actor, string $action, ?string $target = null, $detail = null): void
 {
     $stmt = $db->prepare('INSERT INTO audit_log (actor, action, target, detail, ip) VALUES (?, ?, ?, ?, ?)');
@@ -185,16 +185,21 @@ function auditLog(PDO $db, string $actor, string $action, ?string $target = null
         mb_substr($actor, 0, 255),
         mb_substr($action, 0, 50),
         $target !== null ? mb_substr($target, 0, 255) : null,
-        $detail !== null ? json_encode($detail, JSON_UNESCAPED_UNICODE) : null,
-        mb_substr(getClientIP(), 0, 64),
+        $detail !== null ? json_encode(sanitizeAuditDetail($detail), JSON_UNESCAPED_UNICODE) : null,
+        rememberIpForStorage(getClientIP()),
     ]);
 }
 
 // API 限流：每个桶（IP / 密钥）每分钟最大请求数，超出返回 true
+// IP 桶以 ip:<SHA-256 哈希> 形式存储，库中不保存明文 IP
 function apiRateLimit(string $bucket, int $maxPerMinute): bool
 {
     if ($maxPerMinute <= 0) {
         return false;
+    }
+
+    if (strpos($bucket, 'ip:') === 0) {
+        $bucket = 'ip:' . hashIpForStorage(substr($bucket, 3));
     }
 
     $db = getPDO();
@@ -255,7 +260,7 @@ function apiRequireAuth(): array
     }
 
     if (preg_match('/^Bearer\s+(\S+)$/i', $header, $matches)) {
-        if (apiRateLimit('ip:' . getClientIP(), API_RATE_LIMIT_IP_PER_MINUTE)) {
+        if (apiRateLimit('ip:' . hashIpForStorage(getClientIP()), API_RATE_LIMIT_IP_PER_MINUTE)) {
             apiError(429, 'rate_limited', '请求过于频繁，请稍后再试。');
         }
 
@@ -290,7 +295,7 @@ function apiRequireAuth(): array
         apiError(401, 'unauthenticated', '未登录或会话已过期，请先登录管理面板。');
     }
 
-    if (apiRateLimit('ip:' . getClientIP(), API_RATE_LIMIT_IP_PER_MINUTE)) {
+    if (apiRateLimit('ip:' . hashIpForStorage(getClientIP()), API_RATE_LIMIT_IP_PER_MINUTE)) {
         apiError(429, 'rate_limited', '请求过于频繁，请稍后再试。');
     }
 

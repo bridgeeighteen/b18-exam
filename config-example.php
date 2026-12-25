@@ -21,6 +21,11 @@ define('DB_PASS', 'PASSWORD'); // 数据库密码
 define('DB_TIMEZONE_LOCK', false); // 数据库时区锁情况确认，参见 README
 define('PHP_TIMEZONE', 'Asia/Shanghai'); // PHP 的时区（参见 https://www.php.net/manual/timezones.php）。为防止冲突，这里的时区应与你在导入数据库模板前在模板开头修改的时区一致。
 
+// IP 明文展示映射（管理面板显示明文 IP 用；数据库始终仅保存 IP 哈希）
+// 留空时自动使用站点 storage/ 目录并自动生成受保护的密钥文件；也可指定独立目录与密钥
+define('IP_VAULT_DIR', '');
+define('IP_VAULT_KEY', '');
+
 // API 配置
 define('API_SITE', 'bridge18.qzz.io'); // Flarum 站点域名
 define('API_X_CSRF_TOKEN', 'YOUR_API_X_CSRF_TOKEN'); // Flarum API 的令牌，直接从个人设置 -> 安全页面创建并获取

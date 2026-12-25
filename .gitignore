@@ -7,3 +7,5 @@ views/assets/css/noto-face.css
 npm-debug.log
 yarn-error.log
 config.php
+/storage/ip_vault.php
+/storage/ip_vault_key.php

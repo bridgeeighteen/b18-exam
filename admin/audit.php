@@ -40,7 +40,7 @@ $queryString = function (array $overrides) use ($filters) {
 <?php require './views/nav.php'; ?>
 <div class="page">
     <h1 class="page-title">审计日志</h1>
-    <p class="page-subtitle">记录管理员面板与系统 API 的关键变更操作。</p>
+    <p class="page-subtitle">记录管理员面板与系统 API 的关键变更操作。数据库中的 IP 地址仅以 SHA-256 哈希存储，此处通过服务器本地加密映射显示明文（映射缺失时回退显示哈希）。</p>
 
     <form method="get" action="audit.php" class="row g-2 mt-3 align-items-end">
         <div class="col-auto">
@@ -83,13 +83,17 @@ $queryString = function (array $overrides) use ($filters) {
                             <tr><td colspan="6" class="text-muted">暂无日志</td></tr>
                         <?php else : ?>
                             <?php foreach ($data['items'] as $log) : ?>
+                                <?php
+                                $displayIp = revealIpFromVault($log['ip'] !== null ? (string)$log['ip'] : null);
+                                $displayDetail = revealIpsInAuditDetail($log['detail'] !== null ? (string)$log['detail'] : null);
+                                ?>
                                 <tr>
                                     <td class="text-nowrap"><?php echo htmlspecialchars($log['created_at']); ?></td>
                                     <td><?php echo htmlspecialchars($log['actor']); ?></td>
                                     <td><code><?php echo htmlspecialchars($log['action']); ?></code></td>
                                     <td><?php echo $log['target'] !== null ? htmlspecialchars($log['target']) : '—'; ?></td>
-                                    <td><?php echo $log['detail'] !== null ? '<code>' . htmlspecialchars(mb_strlen($log['detail']) > 80 ? mb_substr($log['detail'], 0, 80) . '…' : $log['detail']) . '</code>' : '—'; ?></td>
-                                    <td><?php echo htmlspecialchars((string)$log['ip']); ?></td>
+                                    <td><?php echo $displayDetail !== null ? '<code>' . htmlspecialchars(mb_strlen($displayDetail) > 80 ? mb_substr($displayDetail, 0, 80) . '…' : $displayDetail) . '</code>' : '—'; ?></td>
+                                    <td class="font-monospace small text-break"><?php echo htmlspecialchars((string)$displayIp); ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>

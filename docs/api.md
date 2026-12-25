@@ -44,6 +44,7 @@ location ^~ /api/v1/ {
 - API 仅接受 HTTPS（本机回环地址 `127.0.0.1` / `::1` 除外），违反返回 `403 https_required`；
 - 限流：每个 API 密钥每分钟 `API_RATE_LIMIT_PER_MINUTE`（默认 120）次，每个 IP 每分钟 `API_RATE_LIMIT_IP_PER_MINUTE`（默认 60）次，超出返回 `429 rate_limited`；
 - 写操作（`POST` / `PUT` / `PATCH` / `DELETE`）会写入审计日志（`api:v1:*`）；
+- 所有 IP 地址信息在服务器数据库中仅保存 SHA-256 哈希（审计日志、黑名单、API 限流桶均不存明文 IP），与产生时间无关；管理面板通过服务器本地加密映射文件显示明文，API 响应仍返回哈希；
 - 试卷接口返回的题目**不含答案**，避免泄露。
 
 ### 2.1 作用域
@@ -279,7 +280,7 @@ curl -X POST -H "$AUTH" -H "Content-Type: application/json" \
 
 ### 4.7 审计日志（`keys:admin`）
 
-`GET /audit`：`q`（匹配操作者 / 动作 / 目标）、`action`（精确匹配，如 `api:v1:questions:create`）、`date_from` / `date_to`。
+`GET /audit`：`q`（匹配操作者 / 动作 / 目标）、`action`（精确匹配，如 `api:v1:questions:create`）、`date_from` / `date_to`。响应中的 `ip` 字段及 `detail` 中的 IP 字段均为 SHA-256 哈希。
 
 ### 4.8 系统信息（`system:read`）
 
@@ -289,18 +290,21 @@ curl -X POST -H "$AUTH" -H "Content-Type: application/json" \
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /blacklist` | 列表：`q`（匹配邮箱或原因），分页；每个条目含自动采集的 IP 列表与设备记录 |
-| `POST /blacklist` | 新建：`{"email":"...","ips":["1.2.3.4","2001:db8::1"],"reason":"可选"}`，邮箱必填且不可修改 |
-| `PUT /blacklist/{id}` | 整体更新：`{"ips":[...],"reason":"..."}`（邮箱作为条目主键不可修改） |
+| `GET /blacklist` | 列表：`q`（匹配邮箱或原因），分页；每个条目含自动采集的 IP 哈希列表与设备记录 |
+| `POST /blacklist` | 新建：`{"email":"...","ips":["1.2.3.4","2001:db8::1"],"reason":"可选"}`，邮箱必填且不可修改；IP 地址写入前统一转为 SHA-256 哈希 |
+| `PUT /blacklist/{id}` | 整体更新：`{"ips":[...],"reason":"..."}`（邮箱作为条目主键不可修改；IP 列表可提交明文 IP 或已有哈希） |
 | `DELETE /blacklist/{id}` | 删除（其设备记录级联删除） |
 
-条目对象：
+条目对象（`ips` 始终返回 SHA-256 哈希列表）：
 
 ```json
 {
   "id": 1,
   "email": "blacklisted@example.com",
-  "ips": ["1.2.3.4", "2001:db8::1"],
+  "ips": [
+    "6694f83c9f476da31f5df6bcc520034e7e57d421d247b9d34f49edbfc84a764c",
+    "5afd19e856d1c18d17d600dfd2b5f534992333985e126c2a951047102c1ed536"
+  ],
   "detection_count": 3,
   "reason": "邀请码滥用",
   "created_at": "2026-08-09 12:00:00",
@@ -323,7 +327,8 @@ curl -X POST -H "$AUTH" -H "Content-Type: application/json" \
 - 黑名单在候选人登记与交卷时生效：命中条目（邮箱或访问者 IP）的请求返回 `403 blacklisted`；
 - 命中后系统会新增一条设备记录：网页流程先展示安全验证页（`verify-device.php`）采集设备的 UA 与位置信息（浏览器 Geolocation API，拒绝授权则跳过位置），存入数据库后才拦截本次请求；API 请求无法展示验证页，直接从请求头中的 User-Agent 记录设备信息后返回 403；
 - 同一设备（按 UA 的 SHA-256 哈希）重复命中时跳过新增，仅刷新最近出现时间；检测次数超过 3 次时，安全验证页强制尝试采集设备 IMEI（仅存 SHA-256 哈希，无法获取时倒计时结束后照常拦截）；
-- 检测到被拉黑邮箱时，系统自动将访问者 IP 补充进该条目（若尚不存在），并累计该条目的 `detection_count`；IP 命中时同样累计其所属条目的检测次数；
+- 所有 IP 地址信息仅以 SHA-256 哈希存库（请求中提交的明文 IP 会先规范化再哈希；已有历史明文 IP 自动转换）：输入仍使用明文 IPv4 / IPv6 地址，编辑时也可直接提交条目中已有的 64 位哈希；数据库保存的哈希另以加密形式记录在服务器本地映射文件中，仅供管理面板还原显示明文；
+- 检测到被拉黑邮箱时，系统自动将访问者 IP 的哈希补充进该条目（若尚不存在），并累计该条目的 `detection_count`；IP 哈希命中时同样累计其所属条目的检测次数；
 - 设备记录仅按邮箱条目关联展示，不支持手动增删改；
 - 邮箱比较不区分大小写（存储为小写）。
 

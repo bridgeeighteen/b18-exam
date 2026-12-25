@@ -10,31 +10,85 @@ require_once __DIR__ . '/../includes/security.php';
 //
 // 规则：
 // - 以邮箱为条目主键（email 唯一，统一存为小写），一个条目可关联多个 IP；
-// - 检测到被拉黑邮箱时自动记录访问者 IP 并累计检测次数；
-// - 任一条目中的 IP 命中时同样拒绝测试，并累计该条目的检测次数；
+// - 所有 IP 地址仅以 SHA-256 哈希形式存库（检测到的访问者 IP 同样先哈希再比对/保存）；
+// - 检测到被拉黑邮箱时自动记录访问者 IP 的哈希并累计检测次数；
+// - 任一条目中的 IP 哈希命中时同样拒绝测试，并累计该条目的检测次数；
 // - 每次命中都会新增一条设备记录（UA + 位置，按 UA 哈希去重），
 //   网页流程先经安全验证页（verify-device.php）采集后写入，再予以拦截；
 // - 检测次数超过 3 次时，安全验证页会强制尝试采集设备 IMEI（仅存哈希）。
 
-// 规范化 IP 列表：仅保留合法 IPv4 / IPv6 地址并去重
+// 规范化 IP 列表（无副作用）：仅保留合法 IPv4 / IPv6 地址（或已有的 64 位哈希），
+// 明文 IP 转为 SHA-256 哈希并去重；返回的始终是哈希列表
 function normalizeBlacklistIps(array $raw): array
 {
-    $ips = [];
+    $hashes = [];
     foreach ($raw as $value) {
-        $ip = trim((string)$value);
-        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        if (!is_scalar($value)) {
             continue;
         }
-        $ips[$ip] = $ip;
+        $ip = trim((string)$value);
+        if ($ip === '') {
+            continue;
+        }
+        if (isIpHash($ip)) {
+            $hash = strtolower($ip);
+        } elseif (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            $hash = hashIpAddress($ip);
+        } else {
+            continue;
+        }
+        $hashes[$hash] = $hash;
     }
-    return array_values($ips);
+    return array_values($hashes);
 }
 
-// 解码数据库中存储的 IP 列表（JSON 数组），返回数组
+// 规范化 IP 列表，同时把其中的明文 IP 记入本地加密映射（用于即将保存/迁移的条目）
+function rememberNormalizedBlacklistIps(array $raw): array
+{
+    $hashes = [];
+    foreach ($raw as $value) {
+        if (!is_scalar($value)) {
+            continue;
+        }
+        $ip = trim((string)$value);
+        if ($ip === '') {
+            continue;
+        }
+        if (isIpHash($ip)) {
+            $hash = strtolower($ip);
+        } elseif (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            $hash = rememberIpForStorage($ip);
+        } else {
+            continue;
+        }
+        $hashes[$hash] = $hash;
+    }
+    return array_values($hashes);
+}
+
+// 解码数据库中存储的 IP 哈希列表（JSON 数组），返回数组
 function decodeBlacklistIps(string $json): array
 {
     $decoded = json_decode($json, true);
-    return is_array($decoded) ? array_values(array_filter(array_map('strval', $decoded), 'strlen')) : [];
+    if (is_array($decoded)) {
+        return array_values(array_filter(array_map('strval', $decoded), 'strlen'));
+    }
+    if (is_string($decoded) && trim($decoded) !== '') {
+        return [trim($decoded)];
+    }
+    return [];
+}
+
+// 读取条目的 IP 列表（若数据库中是历史明文 IP，顺带转换为哈希、记录映射并回写）
+function loadBlacklistIpsHashed(PDO $db, array $row): array
+{
+    $stored = decodeBlacklistIps((string)($row['ips'] ?? ''));
+    $hashes = rememberNormalizedBlacklistIps($stored);
+    if ($hashes !== $stored) {
+        $stmt = $db->prepare('UPDATE blacklist SET ips = ?, updated_at = updated_at WHERE id = ?');
+        $stmt->execute([json_encode($hashes, JSON_UNESCAPED_UNICODE), (int)$row['id']]);
+    }
+    return $hashes;
 }
 
 // 判断邮箱是否已存在于黑名单（可选排除指定条目 ID）
@@ -73,7 +127,7 @@ function listBlacklistEntries(array $filters, int $page, int $perPage): array
 
     $items = [];
     foreach ($stmt->fetchAll() as $row) {
-        $row['ips'] = decodeBlacklistIps((string)$row['ips']);
+        $row['ips'] = loadBlacklistIpsHashed($db, $row);
         $row['devices'] = listBlacklistDevices((int)$row['id']);
         $items[] = $row;
     }
@@ -94,7 +148,7 @@ function createBlacklistEntry(string $email, array $ips, string $reason): array
     $stmt = $db->prepare('INSERT INTO blacklist (email, ips, reason) VALUES (?, ?, ?)');
     $stmt->execute([
         mb_substr($email, 0, 255),
-        json_encode(normalizeBlacklistIps($ips), JSON_UNESCAPED_UNICODE),
+        json_encode(rememberNormalizedBlacklistIps($ips), JSON_UNESCAPED_UNICODE),
         mb_substr(trim($reason), 0, 255) !== '' ? mb_substr(trim($reason), 0, 255) : null,
     ]);
 
@@ -106,7 +160,7 @@ function updateBlacklistEntry(int $id, array $ips, string $reason): bool
 {
     $stmt = getPDO()->prepare('UPDATE blacklist SET ips = ?, reason = ? WHERE id = ?');
     $stmt->execute([
-        json_encode(normalizeBlacklistIps($ips), JSON_UNESCAPED_UNICODE),
+        json_encode(rememberNormalizedBlacklistIps($ips), JSON_UNESCAPED_UNICODE),
         mb_substr(trim($reason), 0, 255) !== '' ? mb_substr(trim($reason), 0, 255) : null,
         $id,
     ]);
@@ -130,7 +184,7 @@ function getBlacklistEntry(int $id): ?array
     if ($row === false) {
         return null;
     }
-    $row['ips'] = decodeBlacklistIps((string)$row['ips']);
+    $row['ips'] = loadBlacklistIpsHashed(getPDO(), $row);
     $row['devices'] = listBlacklistDevices((int)$row['id']);
     return $row;
 }
@@ -233,8 +287,8 @@ function listBlacklistDevices(int $entryId): array
     return $devices;
 }
 
-// 黑名单检测：email 命中或 ip 命中任一条目时，累计检测次数；
-// email 命中时自动将访问者 IP 补充进该条目的 IP 列表。
+// 黑名单检测：email 命中或 ip 哈希命中任一条目时，累计检测次数；
+// email 命中时自动将访问者 IP 的哈希补充进该条目的 IP 哈希列表。
 // 返回 ['entry_id' => int, 'matched' => 'email'|'ip', 'email' => string, 'detection_count' => int] 或 null。
 // detection_count 为累计后的检测次数（调用方据此判断是否需要强制采集 IMEI）。
 function checkBlacklist(string $email, string $ip): ?array
@@ -247,35 +301,54 @@ function checkBlacklist(string $email, string $ip): ?array
         return null;
     }
 
+    $ipHash = hashIpForStorage($ip);
+
     $stmt = $db->prepare('SELECT id, email, ips, detection_count FROM blacklist WHERE email = ?');
     $stmt->execute([$email]);
     $entry = $stmt->fetch();
 
     $matchedIp = false;
+    $storedIps = [];
+    $ips = [];
+
     if ($entry === false) {
-        // 邮箱未命中时，检查访问者 IP 是否命中任一条目的 IP 列表
+        // 邮箱未命中时，检查访问者 IP 哈希是否命中任一条目的 IP 哈希列表
         foreach ($db->query('SELECT id, email, ips, detection_count FROM blacklist') as $row) {
-            if (in_array($ip, decodeBlacklistIps((string)$row['ips']), true)) {
+            $rowStoredIps = decodeBlacklistIps((string)$row['ips']);
+            $rowIps = normalizeBlacklistIps($rowStoredIps);
+            if (in_array($ipHash, $rowIps, true)) {
                 $entry = $row;
+                $storedIps = $rowStoredIps;
+                $ips = $rowIps !== $rowStoredIps ? rememberNormalizedBlacklistIps($rowStoredIps) : $rowIps;
                 $matchedIp = true;
                 break;
             }
         }
+    } else {
+        $storedIps = decodeBlacklistIps((string)$entry['ips']);
+        $ips = rememberNormalizedBlacklistIps($storedIps);
     }
     if ($entry === false) {
         return null;
     }
 
     $entryId = (int)$entry['id'];
-    $ips = decodeBlacklistIps((string)$entry['ips']);
+    $needsConvert = $ips !== $storedIps;
+    $needAddIp = !$matchedIp && !in_array($ipHash, $ips, true);
+    if ($needAddIp) {
+        // 即将写入数据库的访问者 IP 需同时记录到本地加密映射，供管理面板显示明文
+        $ipHash = rememberIpForStorage($ip);
+    }
 
     $db->beginTransaction();
     try {
         $stmt = $db->prepare('UPDATE blacklist SET detection_count = detection_count + 1 WHERE id = ?');
         $stmt->execute([$entryId]);
 
-        if (!$matchedIp && !in_array($ip, $ips, true)) {
-            $ips[] = $ip;
+        if ($needsConvert || $needAddIp) {
+            if ($needAddIp) {
+                $ips[] = $ipHash;
+            }
             $stmt = $db->prepare('UPDATE blacklist SET ips = ? WHERE id = ?');
             $stmt->execute([json_encode($ips, JSON_UNESCAPED_UNICODE), $entryId]);
         }

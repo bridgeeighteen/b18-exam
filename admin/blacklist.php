@@ -106,7 +106,7 @@ $queryString = function (array $overrides) use ($data) {
 <?php require './views/nav.php'; ?>
 <div class="page">
     <h1 class="page-title">黑名单</h1>
-    <p class="page-subtitle">被拉黑的邮箱或 IP 地址无法开始或提交测试。命中黑名单时，系统会先经安全验证页采集设备信息（UA / 位置；检测次数超过 3 次时强制尝试采集 IMEI，仅存哈希）并安全记录，随后才拦截请求。检测到被拉黑邮箱时，系统还会自动记录访问者 IP 并累计检测次数。</p>
+    <p class="page-subtitle">被拉黑的邮箱或 IP 地址无法开始或提交测试。数据库中的 IP 地址仅以 SHA-256 哈希形式存储，管理面板通过服务器本地加密映射显示明文（映射缺失时回退显示哈希）。命中黑名单时，系统会先经安全验证页采集设备信息（UA / 位置；检测次数超过 3 次时强制尝试采集 IMEI，仅存哈希）并安全记录，随后才拦截请求。检测到被拉黑邮箱时，系统还会自动记录访问者 IP 哈希并累计检测次数。</p>
 
     <?php if ($message !== '') : ?>
         <div class="alert alert-success mt-3" role="alert"><?php echo htmlspecialchars($message); ?></div>
@@ -138,8 +138,8 @@ $queryString = function (array $overrides) use ($data) {
                         <?php endif; ?>
                         <div class="form-section">
                             <label for="ips" class="form-label">IP 地址</label>
-                            <textarea class="form-control" id="ips" name="ips" rows="4" placeholder="每行一个，或使用逗号分隔，支持多个 IP"><?php echo $editing !== null ? htmlspecialchars(implode("\n", $editing['ips'])) : ''; ?></textarea>
-                            <small class="form-text">IPv4 / IPv6 均可。留空则仅匹配邮箱；检测到被拉黑邮箱时系统会自动补充其访问 IP。</small>
+                            <textarea class="form-control" id="ips" name="ips" rows="4" placeholder="每行一个，或使用逗号分隔，支持多个 IP"><?php echo $editing !== null ? htmlspecialchars(implode("\n", array_map('revealIpFromVault', $editing['ips']))) : ''; ?></textarea>
+                            <small class="form-text">IPv4 / IPv6 均可，提交后仅以 SHA-256 哈希存库；管理面板通过本地加密映射显示明文（映射缺失时显示哈希）。留空则仅匹配邮箱；检测到被拉黑邮箱时系统会自动补充其访问 IP。</small>
                         </div>
                         <div class="form-section">
                             <label for="reason" class="form-label">原因</label>
@@ -242,8 +242,8 @@ $queryString = function (array $overrides) use ($data) {
                                                 <?php if ($entry['ips'] === []) : ?>
                                                     <span class="text-muted">—</span>
                                                 <?php else : ?>
-                                                    <?php foreach ($entry['ips'] as $ip) : ?>
-                                                        <span class="badge bg-light text-dark border font-monospace"><?php echo htmlspecialchars($ip); ?></span>
+                                                    <?php foreach ($entry['ips'] as $ipHash) : ?>
+                                                        <span class="badge bg-light text-dark border font-monospace text-break"><?php echo htmlspecialchars((string)revealIpFromVault($ipHash)); ?></span>
                                                     <?php endforeach; ?>
                                                 <?php endif; ?>
                                             </td>

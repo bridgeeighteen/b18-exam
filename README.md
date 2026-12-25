@@ -123,8 +123,8 @@ CREATE TABLE `audit_log` (
   `actor` varchar(255) NOT NULL COMMENT '操作者标识（管理员身份或 API 密钥名称）',
   `action` varchar(50) NOT NULL COMMENT '操作类型',
   `target` varchar(255) DEFAULT NULL COMMENT '操作目标',
-  `detail` text COMMENT '补充信息（JSON）',
-  `ip` varchar(64) DEFAULT NULL,
+  `detail` text COMMENT '补充信息（JSON，其中的 IP 字段仅存 SHA-256 哈希）',
+  `ip` varchar(64) DEFAULT NULL COMMENT '操作者 IP 的 SHA-256 哈希（不存明文）',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `actor` (`actor`),
@@ -143,11 +143,17 @@ CREATE TABLE `mas_oauth_clients` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `api_rate_limits` (
-  `bucket` varchar(128) NOT NULL COMMENT '限流桶，如 ip:1.2.3.4 或 key:1',
+  `bucket` varchar(128) NOT NULL COMMENT '限流桶，如 ip:<SHA-256 哈希> 或 key:1（不存明文 IP）',
   `window_start` int NOT NULL COMMENT '窗口起始时间（Unix 秒）',
   `count` int NOT NULL DEFAULT '1',
   PRIMARY KEY (`bucket`),
   KEY `window_start` (`window_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `schema_migrations` (
+  `name` varchar(191) NOT NULL,
+  `applied_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE `exam_papers` (
@@ -165,7 +171,7 @@ CREATE TABLE `exam_papers` (
 CREATE TABLE `blacklist` (
   `id` int NOT NULL AUTO_INCREMENT,
   `email` varchar(255) NOT NULL COMMENT '被拉黑的邮箱（统一存为小写）',
-  `ips` text COMMENT '与该邮箱关联的 IP 地址列表（JSON 数组，检测到被拉黑邮箱时自动补充）',
+  `ips` text COMMENT '与该邮箱关联的 IP 地址 SHA-256 哈希列表（JSON 数组，不存明文 IP，检测到被拉黑邮箱时自动补充）',
   `detection_count` int NOT NULL DEFAULT '0' COMMENT '累计检测次数（该邮箱或其任一 IP 被检测到的次数）',
   `reason` varchar(255) DEFAULT NULL COMMENT '拉黑原因（可选）',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -190,7 +196,11 @@ CREATE TABLE `blacklist_devices` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-其中 `exam_papers` 为持久化试卷表（答题页与系统 API 共用，用于保证交卷按出卷题目计分、免考状态由服务端记录），`blacklist` 为测试黑名单表（按邮箱拉黑并自动记录访问 IP、累计检测次数），`blacklist_devices` 为黑名单命中设备记录表（安全验证页采集 UA / 位置并按 UA 哈希去重，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）。
+其中 `exam_papers` 为持久化试卷表（答题页与系统 API 共用，用于保证交卷按出卷题目计分、免考状态由服务端记录），`blacklist` 为测试黑名单表（按邮箱拉黑并自动记录访问 IP 哈希、累计检测次数），`blacklist_devices` 为黑名单命中设备记录表（安全验证页采集 UA / 位置并按 UA 哈希去重，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）。
+
+> **IP 地址隐私**：服务器数据库中所有 IP 地址信息（`audit_log.ip`、`audit_log.detail` 中的 `ips`、`blacklist.ips`、`api_rate_limits.bucket`）均仅保存 SHA-256 哈希，不保存明文。首次连接数据库时会自动将历史明文 IP 幂等转换为哈希（`schema_migrations` 表记录迁移状态），无需手动执行 SQL；新产生的 IP 也同样以哈希写入。
+>
+> 管理面板需要以明文显示 IP 时，系统通过服务器本地的 AES-256-GCM 加密映射文件（默认 `storage/ip_vault.php`，密钥为同目录的 `ip_vault_key.php`，均以 `<?php exit; ?>` 开头并受 `storage/.htaccess` 保护）将哈希还原为明文；可通过 `config.php` 的 `IP_VAULT_DIR` / `IP_VAULT_KEY` 自定义路径与密钥。数据库始终只保存哈希，API 响应中的 IP 字段也仍为哈希。如需在迁移/备份后保留管理面板的明文显示，请一并备份该映射文件与密钥；若映射缺失，管理面板将回退显示哈希。
 
 ### 配置 Matrix 测试通道（可选）
 
@@ -360,7 +370,8 @@ CREATE TABLE `blacklist_devices` (
 - [x] 管理面板：数据统计、测试信息、题目管理（手动录入 / 编辑 / 删除 / Markdown 表格导入导出）、黑名单管理
 - [x] 管理面板双平台管理员校验（论坛 OAuth 路径需同时为论坛管理员与千万桥管理员）
 - [x] 系统 REST API（`/api/v1/...`，覆盖管理端与完整考试流程、API 密钥、作用域、限流、审计日志）
-- [x] 测试黑名单：按邮箱拉黑（支持关联多个 IP），命中时拒绝登记与交卷、自动记录访问 IP 并累计检测次数；命中后先经安全验证页采集设备信息（UA / 位置，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）再拦截请求
+- [x] 测试黑名单：按邮箱拉黑（支持关联多个 IP），命中时拒绝登记与交卷、自动记录访问 IP 哈希并累计检测次数；命中后先经安全验证页采集设备信息（UA / 位置，检测次数超过 3 次时强制尝试采集 IMEI 仅存哈希）再拦截请求
+- [x] IP 地址隐私：服务器数据库中所有 IP 地址信息仅保存 SHA-256 哈希（含历史数据自动迁移），不保存明文 IP；管理面板通过本地加密映射文件显示明文
 
 你也可以到 [Open Issues](https://codeberg.org/bridgeeighteen/b18-exam/issues) 页查看所有请求的功能（以及已知的问题）。
 

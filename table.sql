@@ -121,8 +121,8 @@ CREATE TABLE `audit_log` (
   `actor` varchar(255) NOT NULL COMMENT '操作者标识（管理员身份或 API 密钥名称）',
   `action` varchar(50) NOT NULL COMMENT '操作类型',
   `target` varchar(255) DEFAULT NULL COMMENT '操作目标',
-  `detail` text COMMENT '补充信息（JSON）',
-  `ip` varchar(64) DEFAULT NULL,
+  `detail` text COMMENT '补充信息（JSON，其中的 IP 字段仅存 SHA-256 哈希）',
+  `ip` varchar(64) DEFAULT NULL COMMENT '操作者 IP 的 SHA-256 哈希（不存明文）',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -133,9 +133,20 @@ CREATE TABLE `audit_log` (
 --
 
 CREATE TABLE `api_rate_limits` (
-  `bucket` varchar(128) NOT NULL COMMENT '限流桶，如 ip:1.2.3.4 或 key:1',
+  `bucket` varchar(128) NOT NULL COMMENT '限流桶，如 ip:<SHA-256 哈希> 或 key:1（不存明文 IP）',
   `window_start` int NOT NULL COMMENT '窗口起始时间（Unix 秒）',
   `count` int NOT NULL DEFAULT '1'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- --------------------------------------------------------
+
+--
+-- 表的结构 `schema_migrations`（数据库结构/数据迁移标记）
+--
+
+CREATE TABLE `schema_migrations` (
+  `name` varchar(191) NOT NULL,
+  `applied_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- --------------------------------------------------------
@@ -147,7 +158,7 @@ CREATE TABLE `api_rate_limits` (
 CREATE TABLE `blacklist` (
   `id` int NOT NULL,
   `email` varchar(255) NOT NULL COMMENT '被拉黑的邮箱（统一存为小写）',
-  `ips` text COMMENT '与该邮箱关联的 IP 地址列表（JSON 数组，检测到被拉黑邮箱时自动补充）',
+  `ips` text COMMENT '与该邮箱关联的 IP 地址 SHA-256 哈希列表（JSON 数组，不存明文 IP，检测到被拉黑邮箱时自动补充）',
   `detection_count` int NOT NULL DEFAULT '0' COMMENT '累计检测次数（该邮箱或其任一 IP 被检测到的次数）',
   `reason` varchar(255) DEFAULT NULL COMMENT '拉黑原因（可选）',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -268,6 +279,12 @@ ALTER TABLE `audit_log`
 ALTER TABLE `api_rate_limits`
   ADD PRIMARY KEY (`bucket`),
   ADD KEY `window_start` (`window_start`);
+
+--
+-- 表的索引 `schema_migrations`
+--
+ALTER TABLE `schema_migrations`
+  ADD PRIMARY KEY (`name`);
 
 --
 -- 表的索引 `blacklist`
