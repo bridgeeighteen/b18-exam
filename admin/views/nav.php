@@ -51,6 +51,14 @@ $adminPage = basename($_SERVER['PHP_SELF'] ?? 'index.php');
             </div>
         </div>
     </nav>
+    <?php if (defined('FLARUM_LEGACY_MODE') && FLARUM_LEGACY_MODE) : ?>
+        <div class="container mt-3">
+            <div class="alert alert-warning mb-0" role="alert">
+                <strong>警告：Legacy 模式已启用。</strong>
+                当前正在使用已弃用的 Flarum 1.x API 实现与 Matrix 通道免考功能（论坛账号 OAuth 免考礼仪测试），相关代码已标记为弃用，将自 2027 年 3 月起择期移除。请尽快迁移到 Flarum 2.x，迁移后需要将 <code>FLARUM_LEGACY_MODE</code> 设为 <code>false</code>。
+            </div>
+        </div>
+    <?php endif; ?>
     <div class="container">
         <div class="row justify-content-center">
             <div class="col">

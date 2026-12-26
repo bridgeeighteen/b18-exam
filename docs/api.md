@@ -284,7 +284,7 @@ curl -X POST -H "$AUTH" -H "Content-Type: application/json" \
 
 ### 4.8 系统信息（`system:read`）
 
-`GET /system`：版本、PHP 版本、通道开关与考试计分配置（只读，不含敏感信息）。公共的 `GET /meta` 覆盖其中非敏感部分。
+`GET /system`：版本、PHP 版本、Flarum 兼容模式（`flarum_legacy_mode` 与 `flarum_api_version`：默认 `2.x`，Legacy 模式为 `1.x`）、通道开关与考试计分配置（只读，不含敏感信息）。公共的 `GET /meta` 覆盖其中非敏感部分。
 
 ### 4.9 黑名单（`blacklist:read` / `blacklist:write`）
 
@@ -369,7 +369,7 @@ curl -H "$AUTH" "$BASE/candidates/1?channel=forum"
 }
 ```
 
-Matrix 通道流程相同，仅需将 `channel` 换为 `matrix`（用户名须为 MAS localpart，凭据为注册 Token）。免考标记（`matrix_oauth_mxid` / `forum_oauth_user_id`）由服务端记录，交卷时自动跳过礼仪题计分。
+Matrix 通道流程相同，仅需将 `channel` 换为 `matrix`（用户名须为 MAS localpart，凭据为注册 Token）。免考标记（`matrix_oauth_mxid` / `forum_oauth_user_id`）由服务端记录，交卷时自动跳过礼仪题计分。其中 `forum_oauth_user_id`（论坛账号免考 Matrix 通道礼仪测试）已标记为弃用，仅在 Legacy 模式（`FLARUM_LEGACY_MODE = true`）下生效；默认 Flarum 2.x 模式下会被忽略。
 
 ### 中途退出与重新登记
 

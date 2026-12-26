@@ -116,6 +116,7 @@ $matrixAvailable = MATRIX_ENABLED && !MATRIX_CLOSED;
                     <div class="card form-card mt-1 <?php if ($forumAvailable || !$matrixAvailable) : ?>d-none<?php endif; ?>" id="form-matrix">
                         <div class="card-body">
                             <form action="matrix-exam.php" method="post">
+                                <?php // @deprecated Legacy 模式功能：论坛账号 OAuth 免考（仅 FLARUM_LEGACY_MODE = true 时启用） ?>
                                 <?php if (forumOAuthEnabled()) : ?>
                                 <?php $forumOauth = forumOAuthVerified(); ?>
                                 <?php if ($forumOauth !== null) : ?>

@@ -2,7 +2,7 @@
     "name": "bridgeeighteen/exam",
     "description": "A simple entrance exam system for the Bridge Eighteen Community.",
     "type": "project",
-    "license": "LGPL-3.0+",
+    "license": "LGPL-3.0-or-later",
     "authors": [
         {
             "name": "Diamochang (Mike Wang)",

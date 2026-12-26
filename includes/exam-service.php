@@ -5,6 +5,7 @@ require_once __DIR__ . '/../includes/security.php';
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/blacklist.php';
 require_once __DIR__ . '/../includes/matrix-api.php';
+require_once __DIR__ . '/../includes/flarum-api.php';
 require_once __DIR__ . '/../includes/version.php';
 
 // 考试业务层：候选人登记、试卷生成与持久化、计分与凭据发放。
@@ -160,6 +161,12 @@ function registerMatrixCandidate(string $username, string $email, ?int $forumOau
     $username = normalizeMatrixUsername($username);
     $email = trim($email);
 
+    // @deprecated Legacy（已弃用）功能：论坛账号 OAuth 免考 Matrix 通道礼仪测试。
+    // Flarum 2.x 模式下不再接受论坛账号免考，忽略调用方传入的 forum_oauth_user_id。
+    if (!flarumLegacyMode()) {
+        $forumOauthUserId = null;
+    }
+
     $errors = [];
     if (!isValidMatrixUsername($username)) {
         $errors[] = '用户名仅能包含小写字母、数字以及 . _ = - 符号，且长度不能超过 254 个字符。请返回信息登记页面重新填写。';
@@ -298,7 +305,8 @@ function buildExamPaper(string $channel, int $candidateId): array
         shuffle($base);
         $questions = array_merge($questions, array_slice($base, 0, EXAM_FORUM_BASE_COUNT));
     } else {
-        $exempt = (int)($candidate['forum_oauth_user_id'] ?? 0) > 0;
+        // @deprecated Matrix 通道论坛账号 OAuth 免考仅在 Legacy 模式下生效。
+        $exempt = flarumLegacyMode() && (int)($candidate['forum_oauth_user_id'] ?? 0) > 0;
         if (!$exempt) {
             $etiquette = fetchQuestionsByCategory('Etiquette');
             if (count($etiquette) < (int)MATRIX_QUESTION_COUNT) {
@@ -585,13 +593,15 @@ function generateRandomString(int $length = 8): string
     return CODE_TYPE . '@' . implode('', $charsArray);
 }
 
-// 调用 Flarum 的 FoF Doorman 邀请码 API，成功返回邀请码字符串，失败返回 null
+// 调用 Flarum 的 FoF Doorman 邀请码 API，成功返回邀请码字符串，失败返回 null。
+// 默认使用 Flarum 2.x / FoF Doorman 3.x 的 POST /api/doorkeys；
+// Legacy 模式（已弃用）使用 Flarum 1.x / FoF Doorman 2.x 的 POST /api/fof/doorkeys。
 function fetchDoorKey(string $key): ?string
 {
-    $url = 'https://' . API_SITE . '/api/fof/doorkeys';
+    $url = flarumForumUrl(flarumDoormanEndpoint());
     $headers = [
         'Content-Type: application/json; charset=UTF-8',
-        'Authorization: Token ' . API_X_CSRF_TOKEN,
+        flarumApiAuthorizationHeader(),
         'User-Agent: b18-exam/' . VERSION . ' b18-codegen-php/1.0.0',
     ];
 

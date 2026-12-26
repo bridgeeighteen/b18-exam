@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/api.php';
+require_once __DIR__ . '/../includes/flarum-api.php';
 
 // 管理面板与 API 共用的数据访问层。
 
@@ -71,6 +72,7 @@ function getStatsSummary(): array
             'matrix_threshold' => (int)MATRIX_SCORE_THRESHOLD,
             'forum_duration' => (int)EXAM_REMAIN_TIME,
             'matrix_duration' => (int)MATRIX_EXAM_REMAIN_TIME,
+            'legacy_mode' => flarumLegacyMode(),
         ],
     ];
 }
@@ -789,6 +791,8 @@ function getSystemInfo(): array
     return [
         'version' => VERSION,
         'php_version' => PHP_VERSION,
+        'flarum_legacy_mode' => flarumLegacyMode(),
+        'flarum_api_version' => flarumLegacyMode() ? '1.x' : '2.x',
         'forum_closed' => (bool)FORUM_CLOSED,
         'matrix_enabled' => (bool)MATRIX_ENABLED,
         'matrix_closed' => (bool)MATRIX_CLOSED,

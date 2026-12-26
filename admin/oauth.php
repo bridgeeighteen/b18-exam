@@ -7,12 +7,11 @@ require_once __DIR__ . '/auth.php';
 initSecurity();
 sendSecurityHeaders();
 
-// 使用社区论坛（Flarum，FoskyM/flarum-oauth-center 提供方）OAuth 登录管理面板。
-// 本页面同时承担发起授权与处理回调两个步骤。
+// 使用社区论坛（默认 Flarum 2.x 内置 OAuth Provider；Legacy 模式使用 Flarum 1.x OAuth Center）
+// OAuth 登录管理面板。本页面同时承担发起授权与处理回调两个步骤。
 // 授权码流程由 includes/oauth.php 中的 oauthRunFlow() 统一处理，用户校验由
 // adminVerifyForumUser() 完成；通过论坛校验后仍需在 verify-matrix.php 完成千万桥（MAS）管理员校验。
 
-$apiSite = API_SITE;
 $clientId = OAUTH_CLIENT_ID;
 $clientSecret = OAUTH_CLIENT_SECRET;
 

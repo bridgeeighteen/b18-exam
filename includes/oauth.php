@@ -5,14 +5,17 @@ require_once __DIR__ . '/version.php';
 require_once __DIR__ . '/security.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/matrix-api.php';
+require_once __DIR__ . '/flarum-api.php';
 
 // 通用 OAuth 2.0 客户端，供以下四套授权流程共用：
 // - oauth-matrix.php：Matrix Authentication Service（MAS）作为 OAuth 提供方，用户登录其
 //   Matrix 账号后，在论坛入站测试中免考基本礼仪题（直接获得该部分满分）；
-// - oauth-forum.php：Flarum（FoskyM/flarum-oauth-center）作为 OAuth 提供方，用户登录其
-//   论坛账号后，在 Matrix 实例礼仪测试中免考（直接获得满分并发放注册 Token）；
+// - oauth-forum.php（@deprecated，仅 Legacy 模式）：Flarum 1.x（FoskyM/flarum-oauth-center）
+//   作为 OAuth 提供方，用户登录其论坛账号后在 Matrix 实例礼仪测试中免考；该功能已弃用，
+//   仅在 FLARUM_LEGACY_MODE = true 时可用；
 // - admin/oauth-matrix.php：使用千万桥（MAS）账号 OAuth 登录管理面板；
-// - admin/oauth.php：使用论坛账号 OAuth 登录管理面板。
+// - admin/oauth.php：使用论坛账号 OAuth 登录管理面板（默认使用 Flarum 2.x 内置 OAuth
+//   Provider，Legacy 模式回退到 Flarum 1.x OAuth Center）。
 //
 // 各入口页面只需调用 oauthRunFlow()（传入 oauthMasConfig() / oauthFlarumConfig()
 // 的配置）处理授权流程，并把失败结果映射到各自的提示页即可。
@@ -236,31 +239,47 @@ function oauthEmailsMatch(string $a, string $b): bool
 }
 
 // 解析 Flarum 用户信息为统一结构：['id', 'username', 'email']。
-// 兼容两种响应形态：
+// 兼容三种响应形态：
+// - Flarum 2.x 内置 OAuth Provider 的 OIDC UserInfo 平铺响应
+//   （{"sub":"1","preferred_username":"...","email":"...",...}）；
 // - 标准 JSON:API 信封（data 内为资源，字段位于 attributes 中）；
-// - FoskyM/flarum-oauth-center 的平铺响应（其 ApiUserController 覆盖了 Flarum 的
+// - Legacy 模式 FoskyM/flarum-oauth-center 的平铺响应（其 ApiUserController 覆盖了 Flarum 的
 //   /api/user 端点，返回 {"id": 7, "username": "...", "email": "...", ...}，无 attributes 包裹）。
-// 缺少 id 时返回 null（fail-closed）。
+// 缺少 id / sub 时返回 null（fail-closed）。
 function oauthFlarumUserFromData(array $data): ?array
 {
     $resource = is_array($data['data'] ?? null) ? $data['data'] : $data;
-    if (!isset($resource['id'])) {
+
+    // Flarum 2.x OAuth Provider UserInfo：sub 为用户 ID，preferred_username 为用户名
+    $id = null;
+    if (isset($resource['id']) && is_scalar($resource['id'])) {
+        $id = $resource['id'];
+    } elseif (isset($resource['sub']) && is_scalar($resource['sub']) && (string)$resource['sub'] !== '') {
+        $id = (string)$resource['sub'];
+    }
+    if ($id === null) {
         return null;
     }
-    $attributes = $resource['attributes'] ?? [];
-    $username = isset($attributes['username']) ? (string)$attributes['username'] : '';
+
+    $attributes = is_array($resource['attributes'] ?? null) ? $resource['attributes'] : [];
+    $username = isset($attributes['username']) && is_scalar($attributes['username']) ? (string)$attributes['username'] : '';
     $email = isset($attributes['email']) && is_string($attributes['email']) ? $attributes['email'] : '';
 
-    // OAuth Center 平铺响应：username / email 位于资源顶层，而非 attributes 内
-    if ($username === '' && isset($resource['username']) && is_scalar($resource['username'])) {
-        $username = (string)$resource['username'];
+    // 平铺响应（OAuth Center / OIDC UserInfo）：字段位于资源顶层，而非 attributes 内
+    if ($username === '') {
+        foreach (['preferred_username', 'username', 'name'] as $key) {
+            if (isset($resource[$key]) && is_scalar($resource[$key])) {
+                $username = (string)$resource[$key];
+                break;
+            }
+        }
     }
     if ($email === '' && isset($resource['email']) && is_string($resource['email'])) {
         $email = $resource['email'];
     }
 
     return [
-        'id' => $resource['id'],
+        'id' => $id,
         'username' => $username,
         'email' => $email,
     ];
@@ -268,9 +287,16 @@ function oauthFlarumUserFromData(array $data): ?array
 
 // 使用访问令牌从 Flarum 获取当前用户信息，返回 oauthFlarumUserFromData() 的结构，
 // 请求失败或响应缺失 id 时返回 null（fail-closed）。
+// 默认使用 Flarum 2.x 内置 OAuth Provider 的 GET /oauth/userinfo（Bearer 令牌）；
+// Legacy 模式（已弃用）使用 Flarum 1.x OAuth Center 的 GET /api/user?access_token=...
 function oauthFetchFlarumUser(string $accessToken): ?array
 {
-    $userResult = oauthHttpGet(oauthSiteUrl(API_SITE, '/api/user'), $accessToken, 'access_token');
+    if (flarumLegacyMode()) {
+        /** @deprecated Legacy（Flarum 1.x / OAuth Center）用户信息端点，仅保留用于兼容旧部署。 */
+        $userResult = oauthHttpGet(flarumForumUrl('/api/user'), $accessToken, 'access_token');
+    } else {
+        $userResult = oauthHttpGet(flarumForumUrl('/oauth/userinfo'), $accessToken);
+    }
     if ($userResult === null || !isset($userResult['data'])) {
         return null;
     }
@@ -480,10 +506,11 @@ function oauthMasConfig(string $redirectUri, string $scope = 'openid'): array
     ];
 }
 
-// Flarum（FoskyM/flarum-oauth-center）提供方配置，返回的配置直接交给 oauthRunFlow() 使用。
-// $fetchUser 为 false 时跳过用户信息获取，仅用于管理面板登录流程（用户校验由
-// adminVerifyForumUser() 完成）。
-function oauthFlarumConfig(string $redirectUri, string $clientId, string $clientSecret, bool $fetchUser = true): array
+/**
+ * @deprecated Legacy（Flarum 1.x / FoskyM/flarum-oauth-center）提供方配置。
+ * 仅在 FLARUM_LEGACY_MODE = true 时使用；默认模式使用 oauthFlarumConfig() 的 Flarum 2.x OAuth Provider 配置。
+ */
+function oauthFlarumLegacyConfig(string $redirectUri, string $clientId, string $clientSecret, bool $fetchUser = true): array
 {
     return [
         'site' => API_SITE,
@@ -502,6 +529,44 @@ function oauthFlarumConfig(string $redirectUri, string $clientId, string $client
         'user_parser' => static function (array $data): array {
             // 兼容 JSON:API 信封与 OAuth Center 平铺两种响应形态，
             // 均交由 oauthFlarumUserFromData() 统一解析
+            $user = oauthFlarumUserFromData($data);
+            if ($user === null) {
+                return ['error' => 'user'];
+            }
+            return ['user' => $user];
+        },
+    ];
+}
+
+// Flarum 提供方配置，返回的配置直接交给 oauthRunFlow() 使用。
+// 默认使用 Flarum 2.x 内置 OAuth Provider：/oauth/authorize、/oauth/token、
+// /oauth/userinfo（OIDC UserInfo，Bearer 令牌）与 /oauth/revoke，作用域为
+// openid profile email；Legacy 模式（已弃用）回退到 Flarum 1.x OAuth Center。
+// $fetchUser 为 false 时跳过用户信息获取，仅用于管理面板登录流程（用户校验由
+// adminVerifyForumUser() 完成）。
+function oauthFlarumConfig(string $redirectUri, string $clientId, string $clientSecret, bool $fetchUser = true): array
+{
+    if (flarumLegacyMode()) {
+        return oauthFlarumLegacyConfig($redirectUri, $clientId, $clientSecret, $fetchUser);
+    }
+
+    return [
+        'site' => API_SITE,
+        'client_id' => $clientId,
+        'client_secret' => $clientSecret,
+        'redirect_uri' => $redirectUri,
+        'authorize_path' => '/oauth/authorize',
+        'token_path' => '/oauth/token',
+        'user_path' => '/oauth/userinfo',
+        'revoke_path' => '/oauth/revoke',
+        'scope' => 'openid profile email',
+        'use_pkce' => true,
+        'fetch_user' => $fetchUser,
+        'revoke' => true,
+        'user_query_param' => null,
+        'user_parser' => static function (array $data): array {
+            // Flarum 2.x OAuth Provider UserInfo 返回平铺的 OIDC 声明
+            // （sub / preferred_username / email），交由 oauthFlarumUserFromData() 统一解析
             $user = oauthFlarumUserFromData($data);
             if ($user === null) {
                 return ['error' => 'user'];
@@ -612,9 +677,16 @@ function matrixOAuthVerified(): ?array
     return $data;
 }
 
-// 读取本次会话中已完成的论坛（Flarum）OAuth 验证，结构不完整时返回 null
+/**
+ * @deprecated Legacy（已弃用）功能：论坛账号 OAuth 免考 Matrix 通道礼仪测试。
+ * 默认 Flarum 2.x 模式下始终返回 null；仅在 FLARUM_LEGACY_MODE = true 时读取会话验证结果。
+ */
 function forumOAuthVerified(): ?array
 {
+    if (!flarumLegacyMode()) {
+        return null;
+    }
+
     $data = $_SESSION['forum_oauth'] ?? null;
     if (!is_array($data) || !isset($data['user_id'], $data['username'], $data['email'], $data['verified_at'])) {
         return null;
@@ -622,9 +694,17 @@ function forumOAuthVerified(): ?array
     return $data;
 }
 
-// 论坛 OAuth 免考是否已正确配置
+/**
+ * @deprecated Legacy（已弃用）功能：论坛账号 OAuth 免考 Matrix 通道礼仪测试。
+ * 仅在 FLARUM_LEGACY_MODE = true 且 FORUM_OAUTH_* 配置完整时启用；
+ * 默认 Flarum 2.x 模式下始终返回 false，信息登记页面不会显示该入口。
+ */
 function forumOAuthEnabled(): bool
 {
+    if (!flarumLegacyMode()) {
+        return false;
+    }
+
     return defined('FORUM_OAUTH_ENABLED') && FORUM_OAUTH_ENABLED
         && defined('FORUM_OAUTH_CLIENT_ID') && FORUM_OAUTH_CLIENT_ID !== '' && strpos(FORUM_OAUTH_CLIENT_ID, 'YOUR_') !== 0
         && defined('FORUM_OAUTH_CLIENT_SECRET') && FORUM_OAUTH_CLIENT_SECRET !== '' && strpos(FORUM_OAUTH_CLIENT_SECRET, 'YOUR_') !== 0;

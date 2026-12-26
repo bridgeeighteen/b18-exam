@@ -26,9 +26,20 @@ define('PHP_TIMEZONE', 'Asia/Shanghai'); // PHP 的时区（参见 https://www.p
 define('IP_VAULT_DIR', '');
 define('IP_VAULT_KEY', '');
 
+// Flarum API 兼容模式
+// false（默认）：适配 Flarum 2.x（内置 OAuth Provider、FoF Doorman 3.x API）。
+//       系统不再实现“论坛账号 OAuth 免考 Matrix 通道礼仪测试”；如需让论坛用户直接注册
+//       Matrix 账号并绕过注册 Token / 礼仪测试，请直接在 MAS 的 upstream_oauth2 中配置
+//       Flarum 2.x 的 OIDC 端点，参见 docs/mas-oidc.md。
+// true：Legacy 模式，使用已弃用的 Flarum 1.x API（OAuth Center、FoF Doorman 2.x）
+//       并启用已弃用的“论坛账号 OAuth 免考 Matrix 通道礼仪测试”功能。
+
+define('FLARUM_LEGACY_MODE', false);
+
 // API 配置
-define('API_SITE', 'bridge18.qzz.io'); // Flarum 站点域名
-define('API_X_CSRF_TOKEN', 'YOUR_API_X_CSRF_TOKEN'); // Flarum API 的令牌，直接从个人设置 -> 安全页面创建并获取
+define('API_SITE', 'bridge18.qzz.io'); // Flarum 站点域名（Flarum 2.x 或 Legacy 模式的 Flarum 1.x）
+define('API_X_CSRF_TOKEN', 'YOUR_API_X_CSRF_TOKEN'); // Flarum API 令牌：Flarum 2.x 在个人设置 -> 安全页面创建 developer access token；若使用数据库 api_keys 中的 API Key，请同时填写 API_USER_ID
+define('API_USER_ID', 0); // （可选）使用 Flarum 数据库 api_keys 表中的 API Key 时，指定要模拟的用户 ID（Flarum 2.x 的 Authorization: Token <key>; userId=<id>）；使用个人 access token 时保持 0
 
 // 社区论坛测试配置
 define('FORUM_CLOSED', false); // 是否关闭社区论坛测试通道
@@ -43,6 +54,8 @@ define('SCORE_CORRECT_QUESTION', '4'); // 答对每道题目所给的分数，�
 define('SCORE_PARTIAL_MULTIPLE_QUESTION', '1'); // 多选题答对但不全所给的分数，默认为 1 分
 
 // Matrix（千万桥）测试配置
+// 提示：如已在 MAS 中通过 upstream_oauth2 配置 Flarum 2.x 的 OIDC 端点，用户可直接用论坛账号
+// 注册 Matrix 账号（绕过注册 Token / 礼仪测试）。
 define('MATRIX_ENABLED', true); // 是否启用注册 Matrix 的测试通道，false 时信息登记页面将不显示该选项
 define('MATRIX_CLOSED', false); // 是否关闭 Matrix 测试通道
 define('MATRIX_CLOSED_REASON', ''); // 关闭 Matrix 测试通道的原因。请记得在末尾加句号或感叹号。
@@ -64,6 +77,8 @@ define('CF_TURNSTILE_SITEKEY', '1x00000000000000000000AA'); // Cloudflare Turnst
 define('CF_TURNSTILE_SECRET', '1x0000000000000000000000000000000AA'); // Cloudflare Turnstile 的 Secret Key
 
 // OAuth
+// Flarum 2.x：在 Flarum 管理面板的 OAuth Provider 扩展中创建机密应用，允许作用域 openid profile email，回调地址填 https://你的部署网站/admin/oauth.php
+// Legacy 模式（已弃用）：在 Flarum 1.x 的 OAuth Center 插件中创建应用
 define('OAUTH_CLIENT_ID', 'YOUR_CLIENT_ID'); // OAuth 的应用 ID（管理面板登录用）
 define('OAUTH_CLIENT_SECRET', 'YOUR_CLIENT_SECRET'); // OAuth 的应用私钥（管理面板登录用）
 
@@ -76,8 +91,11 @@ define('ADMIN_MAS_OAUTH_ENABLED', false); // 是否启用“使用千万桥账�
 define('API_RATE_LIMIT_PER_MINUTE', 120); // 每个 API 密钥每分钟最大请求数
 define('API_RATE_LIMIT_IP_PER_MINUTE', 60); // 每个 IP 每分钟最大请求数
 
-// 论坛 OAuth 免考配置（基于 OAuth Center，用户登录论坛账号后免考礼仪测试）
-define('FORUM_OAUTH_ENABLED', false); // 是否启用“使用论坛账号登录（免考礼仪测试）”
+// 论坛 OAuth 免考配置（@deprecated 已弃用，仅在 FLARUM_LEGACY_MODE = true 时可用）
+// 基于 Flarum 1.x 的 OAuth Center，用户登录论坛账号后免考 Matrix 通道礼仪测试；
+// 默认 Flarum 2.x 模式下该功能被禁用，系统不再实现相关流程：请在 MAS 中配置
+// Flarum 2.x 的 OIDC 端点（upstream_oauth2）让用户直接注册 Matrix 账号，详见 docs/mas-oidc.md。
+define('FORUM_OAUTH_ENABLED', false); // 是否启用“使用论坛账号登录（免考礼仪测试）”（仅 Legacy 模式）
 define('FORUM_OAUTH_CLIENT_ID', 'YOUR_FORUM_OAUTH_CLIENT_ID'); // 在 OAuth Center 中为本站用户免考流程单独创建的应用 ID，回调地址填 https://你的部署网站/oauth-forum.php
 define('FORUM_OAUTH_CLIENT_SECRET', 'YOUR_FORUM_OAUTH_CLIENT_SECRET'); // 上述应用的应用私钥
 

@@ -26,7 +26,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $userId = (int)($_POST['user_id'] ?? 0);
     $paperId = (int)($_POST['paper_id'] ?? 0);
 
-    // 免考礼仪测试：仅当数据库注解（matrix_users.forum_oauth_user_id）与会话中的论坛用户一致时才可信
+    // @deprecated 免考礼仪测试（Legacy 模式功能）：仅当数据库注解（matrix_users.forum_oauth_user_id）
+    // 与会话中的论坛用户一致时才可信；默认 Flarum 2.x 模式下 forumOAuthVerified() 恒为 null。
     if (isset($_POST['oauth_exempt']) && $_POST['oauth_exempt'] === '1') {
         $forumOauth = forumOAuthVerified();
         $stmt = getPDO()->prepare('SELECT forum_oauth_user_id FROM matrix_users WHERE id = ?');

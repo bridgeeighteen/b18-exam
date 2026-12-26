@@ -1397,7 +1397,7 @@ components:
           description: 仅 forum 通道可选；合法 MXID 时礼仪题免考
         forum_oauth_user_id:
           type: integer
-          description: 仅 matrix 通道可选；非空时礼仪测试免考
+          description: 仅 matrix 通道可选；仅 Legacy 模式（FLARUM_LEGACY_MODE=true）下生效并免考礼仪测试（已弃用）
     CandidateCreateResponse:
       type: object
       required: [candidate, paper, restarted]
@@ -1612,10 +1612,12 @@ components:
                 $ref: '#/components/schemas/AuditItem'
     SystemInfo:
       type: object
-      required: [version, php_version, forum_closed, matrix_enabled, matrix_closed, forum, matrix]
+      required: [version, php_version, flarum_legacy_mode, flarum_api_version, forum_closed, matrix_enabled, matrix_closed, forum, matrix]
       properties:
         version: { type: string }
         php_version: { type: string }
+        flarum_legacy_mode: { type: boolean, description: 是否启用已弃用的 Legacy 模式（Flarum 1.x API 与 Matrix 通道免考） }
+        flarum_api_version: { type: string, enum: [2.x, 1.x], description: 当前使用的 Flarum API 版本（Legacy 模式为 1.x） }
         forum_closed: { type: boolean }
         matrix_enabled: { type: boolean }
         matrix_closed: { type: boolean }

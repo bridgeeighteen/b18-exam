@@ -576,6 +576,8 @@ function handleCandidateCreate(array $params): void
         }
         $result = registerForumCandidate($username, $email, $categories, $mxid !== '' ? $mxid : null);
     } else {
+        // @deprecated forum_oauth_user_id（论坛账号免考 Matrix 通道）仅在 Legacy 模式生效，
+        // 默认 Flarum 2.x 模式下由 registerMatrixCandidate() 忽略。
         $forumOauthUserId = apiInt('forum_oauth_user_id', 0, 1);
         $result = registerMatrixCandidate($username, $email, $forumOauthUserId > 0 ? $forumOauthUserId : null);
     }

@@ -54,7 +54,9 @@ function grantAdminSession(array $identity, string $via): void
 }
 
 // 校验用户是否属于 Flarum 管理员用户组。
-// 优先使用站点的管理 API 令牌查询目标用户，其次使用 OAuth 访问令牌查询当前用户。
+// 默认（Flarum 2.x）：通过 OAuth Provider UserInfo 获取当前用户（sub/preferred_username/email），
+// 再使用站点 REST API 令牌查询目标用户及其用户组（GET /api/users/{id}?include=groups）。
+// Legacy 模式（已弃用）额外保留使用 OAuth 访问令牌查询 Flarum 1.x /api/user?include=groups 的回退。
 // 返回 ['id', 'username', 'email', 'forum_admin']，查询失败返回 null（fail-closed）。
 function adminVerifyForumUser(string $oauthAccessToken): ?array
 {
@@ -62,7 +64,7 @@ function adminVerifyForumUser(string $oauthAccessToken): ?array
     $username = '';
     $email = '';
 
-    // 第一步：获取论坛用户基本信息（OAuth 访问令牌）
+    // 第一步：获取论坛用户基本信息（OAuth 访问令牌；默认走 Flarum 2.x /oauth/userinfo）
     $userResult = oauthFetchFlarumUser($oauthAccessToken);
     if ($userResult === null) {
         return null;
@@ -71,16 +73,16 @@ function adminVerifyForumUser(string $oauthAccessToken): ?array
     $username = $userResult['username'];
     $email = $userResult['email'];
 
-    // 第二步：校验用户组。优先使用管理 API 令牌
+    // 第二步：校验用户组。使用管理 API 令牌查询目标用户（Flarum 2.x 不接受 OAuth Provider 令牌访问 REST API）
     $forumAdmin = false;
 
     $adminToken = defined('API_X_CSRF_TOKEN') ? (string)API_X_CSRF_TOKEN : '';
     if ($adminToken !== '' && strpos($adminToken, 'YOUR_') !== 0) {
         $headers = [
-            'Authorization: Token ' . $adminToken,
+            flarumApiAuthorizationHeader(),
             'User-Agent: b18-exam/' . VERSION . ' b18-codegen-php/1.0.0',
         ];
-        $ch = curl_init(oauthSiteUrl(API_SITE, '/api/users/' . rawurlencode($userId) . '?include=groups'));
+        $ch = curl_init(flarumForumUrl('/api/users/' . rawurlencode($userId) . '?include=groups'));
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 30);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
@@ -93,13 +95,23 @@ function adminVerifyForumUser(string $oauthAccessToken): ?array
             $payload = json_decode($response, true);
             if (is_array($payload)) {
                 $forumAdmin = adminHasGroup($payload, ADMIN_GROUP_ID);
+                // UserInfo 未返回用户名或邮箱时，从 REST API 响应中补齐
+                $attributes = $payload['data']['attributes'] ?? [];
+                if (is_array($attributes)) {
+                    if ($username === '' && isset($attributes['username']) && is_scalar($attributes['username'])) {
+                        $username = (string)$attributes['username'];
+                    }
+                    if ($email === '' && isset($attributes['email']) && is_string($attributes['email'])) {
+                        $email = $attributes['email'];
+                    }
+                }
             }
         }
     }
 
-    if (!$forumAdmin) {
-        // 回退：使用 OAuth 访问令牌查询当前用户并携带 include=groups
-        $fallback = oauthHttpGet(oauthSiteUrl(API_SITE, '/api/user') . '?include=groups', $oauthAccessToken, 'access_token');
+    if (!$forumAdmin && flarumLegacyMode()) {
+        /** @deprecated Legacy（Flarum 1.x / OAuth Center）回退：使用 OAuth 访问令牌查询 /api/user?include=groups。 */
+        $fallback = oauthHttpGet(flarumForumUrl('/api/user?include=groups'), $oauthAccessToken, 'access_token');
         if ($fallback !== null && isset($fallback['data'])) {
             $forumAdmin = adminHasGroup($fallback, ADMIN_GROUP_ID);
         }

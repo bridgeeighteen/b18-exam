@@ -35,7 +35,7 @@ if (MATRIX_CLOSED) {
     if ($matrixError === null) {
         $email = trim((string)($_POST['email'] ?? ''));
 
-        // 已通过论坛账号 OAuth 验证且邮箱一致的用户，免考礼仪测试
+        // @deprecated 已通过论坛账号 OAuth 验证且邮箱一致的用户免考礼仪测试（仅 Legacy 模式；默认模式返回 null）
         $forumOauth = forumOAuthVerified();
         $forumOauthUserId = null;
         if ($forumOauth !== null && oauthEmailsMatch($forumOauth['email'], $email)) {

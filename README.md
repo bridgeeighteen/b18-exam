@@ -52,16 +52,16 @@
 * MySQL / MariaDB
 * PHP 7.1+
 * Nginx / Apache
-* 已经部署好的 Flarum
+* 已经部署好的 Flarum 2.x（最好是 2.1 及以后版本）
   * [FoF Doorman 插件](https://github.com/FriendsOfFlarum/doorman)
-  * [OAuth Center 插件](https://github.com/FoskyM/flarum-oauth-center)
+  * 内置的 [OAuth Provider 扩展](https://docs.flarum.org/extensions/oauth-provider/)（`flarum/oauth-provider`，需在扩展页面启用）
 * 已经部署好的 Matrix 实例（可选，用于注册 Matrix 的测试通道）
   * [Matrix Authentication Service](https://github.com/element-hq/matrix-authentication-service)
   * 启用 MAS 的 `adminapi` 资源，并准备一个具有 `urn:mas:admin` 作用域的个人访问令牌
 
 ### 正常安装（生产环境推荐）
 
-1. 在 [Cloudflare 仪表板](https://dash.cloudflare.com/)中获取 Turnstile 的密钥（测试用途不需要），然后去 Flarum 的个人主页获取 API 密钥。同时，你需要在 Flarum 中利用 OAuth Center 插件的管理面板创建一个新的应用，先复制（或记下）插件自动生成的 ID 和私钥，然后依需要填写其余内容。回调地址填 `https://你的部署网站/admin/oauth.php`。如果还要启用“论坛账号登录免考礼仪测试”功能，需要再创建一个应用用于用户免考流程，回调地址填 `https://你的部署网站/oauth-forum.php`，并将其 ID 和私钥填入 `FORUM_OAUTH_CLIENT_ID` 与 `FORUM_OAUTH_CLIENT_SECRET` 配置项（详见下文「配置 OAuth 免考」）。
+1. 在 [Cloudflare 仪表板](https://dash.cloudflare.com/)中获取 Turnstile 的密钥（测试用途不需要），然后去 Flarum 的个人设置 → 安全页面创建 API 令牌（developer access token，若使用数据库 `api_keys` 表中的 API Key，请在配置中同时填写 `API_USER_ID`）。同时，在 Flarum 管理面板启用内置的 OAuth Provider 扩展，新建一个机密应用（confidential client），回调地址填 `https://你的部署网站/admin/oauth.php`，允许作用域选择 `openid profile email`，将生成的客户端 ID 与私钥填入 `OAUTH_CLIENT_ID` 与 `OAUTH_CLIENT_SECRET`（详见下文「Flarum 2.x 适配与 Legacy 模式」）。
 
 2. 通过 Composer 创建新项目。这里的 `my-new-project` 可以根据实际需要更换。
 
@@ -77,7 +77,7 @@
 
 ### 使用 Git 克隆安装
 
-1. 在 [Cloudflare 仪表板](https://dash.cloudflare.com/)中获取 Turnstile 的密钥（测试用途不需要），然后去 Flarum 的个人主页获取 API 密钥。同时，你需要在 Flarum 中利用 OAuth Center 插件的管理面板创建一个新的应用，先复制（或记下）插件自动生成的 ID 和私钥，然后依需要填写其余内容。回调地址填 `https://你的部署网站/admin/oauth.php`。如果还要启用“论坛账号登录免考礼仪测试”功能，需要再创建一个应用用于用户免考流程，回调地址填 `https://你的部署网站/oauth-forum.php`，并将其 ID 和私钥填入 `FORUM_OAUTH_CLIENT_ID` 与 `FORUM_OAUTH_CLIENT_SECRET` 配置项（详见下文「配置 OAuth 免考」）。
+1. 在 [Cloudflare 仪表板](https://dash.cloudflare.com/)中获取 Turnstile 的密钥（测试用途不需要），然后去 Flarum 的个人设置 → 安全页面创建 API 令牌（developer access token，若使用数据库 `api_keys` 表中的 API Key，请在配置中同时填写 `API_USER_ID`）。同时，在 Flarum 管理面板启用内置的 OAuth Provider 扩展，新建一个机密应用（confidential client），回调地址填 `https://你的部署网站/admin/oauth.php`，允许作用域选择 `openid profile email`，将生成的客户端 ID 与私钥填入 `OAUTH_CLIENT_ID` 与 `OAUTH_CLIENT_SECRET`（详见下文「Flarum 2.x 适配与 Legacy 模式」）。
 
 2. 克隆本仓库。
 
@@ -227,19 +227,32 @@ CREATE TABLE `blacklist_devices` (
 
 注意：`MATRIX_API_TOKEN` 为敏感信息，请妥善保管，不要提交到源代码仓库。
 
+### Flarum 2.x 适配与 Legacy 模式
+
+由于 Flarum 社区已经决定自 2027 年起结束对 Flarum 1.x 的支持，**自版本 1.1.2 起，系统全面转向适配 Flarum 2.x**，包括：
+
+- **OAuth 登录**：使用 Flarum 2.x 内置的 OAuth Provider 扩展（`flarum/oauth-provider`），授权端点 `/oauth/authorize`、令牌端点 `/oauth/token`、用户信息端点 `/oauth/userinfo`（OpenID Connect UserInfo，作用域 `openid profile email`）、吊销端点 `/oauth/revoke`。
+- **管理员校验**：通过 UserInfo 获取当前用户（`sub` / `preferred_username` / `email`），再使用 Flarum REST API 令牌请求 `GET /api/users/{id}?include=groups` 校验管理员用户组。
+- **邀请码 API**：使用 FoF Doorman 3.x 的 `POST /api/doorkeys`，认证头为 `Authorization: Token <令牌>`；若使用 Flarum 数据库 `api_keys` 表创建的 API Key 而非个人 developer access token，请在 `config.php` 中填写 `API_USER_ID`，系统会自动附加 `; userId=<id>`。
+- **免考**：保留“Matrix 账号 OAuth 免考论坛测试”（MAS 提供方）；系统不再实现“论坛账号 OAuth 免考 Matrix 通道礼仪测试”。如果希望论坛用户直接注册 Matrix 账号（绕过注册 Token 与礼仪测试），请直接在 MAS 的 `upstream_oauth2` 中配置 Flarum 2.x 的 OIDC 端点，详见[此指引](docs/mas-oidc.md)。
+
+如仍需兼容 Flarum 1.x，可在 `config.php` 中设置 `define('FLARUM_LEGACY_MODE', true);` 启用 **Legacy 模式**，使用原有 Flarum 1.x 实现。但是，相关代码已经标记弃用并计划于 2027 年 3 月后择期移除，**管理面板会持续显示 Legacy 模式警告**；该模式仅用于迁移过渡，请尽快迁移到 Flarum 2.x。
+
 ### 配置 OAuth 免考（可选）
 
 本系统支持两条 OAuth 免考通道，让已拥有对应平台账号的用户免考基本礼仪题：
 
 - **Matrix 账号免考论坛测试**：用户在 Matrix Authentication Service（MAS）上登录自己的 Matrix 账号后，注册论坛时的入站测试将不包含基本礼仪题，该部分直接获得满分（`users` 表中的 `matrix_oauth_mxid` 注解会记录其 Matrix 用户 ID）。
-- **论坛账号免考 Matrix 测试**：用户登录自己的论坛账号后，注册 Matrix 实例时免考礼仪测试并直接获得满分，系统随即发放注册 Token（`matrix_users` 表中的 `forum_oauth_user_id` 注解会记录其论坛用户 ID）。
+- **论坛账号免考 Matrix 测试（Legacy 模式，已弃用）**：用户登录自己的论坛账号后，注册 Matrix 实例时免考礼仪测试并直接获得满分，系统随即发放注册 Token（`matrix_users` 表中的 `forum_oauth_user_id` 注解会记录其论坛用户 ID）。该通道仅在 `FLARUM_LEGACY_MODE = true` 时可用，默认 Flarum 2.x 模式下不可用；Flarum 2.x 下请改用上文的 MAS 上游 OIDC 配置让论坛用户直接注册 Matrix 账号。
 
-两条通道均使用 OAuth 2.0 授权码流程（含 `state` 防 CSRF 校验；MAS 通道额外使用 PKCE），且登记信息中的电子邮件地址必须与 OAuth 验证到的账号所绑定邮箱完全一致，否则免考不生效，按正常测试流程进行。论坛通道的绑定邮箱由 OAuth 用户信息接口返回；MAS 通道的 userinfo 端点不返回邮箱，绑定邮箱通过 MAS 管理 API（`GET /api/admin/v1/user-emails`）核验，因此启用该通道需同时启用 MAS 的 `adminapi` 资源并配置 `MATRIX_API_TOKEN`。
+两条通道均使用 OAuth 2.0 授权码流程（含 `state` 防 CSRF 校验；MAS 通道使用 PKCE），且登记信息中的电子邮件地址必须与 OAuth 验证到的账号所绑定邮箱完全一致，否则免考不生效，按正常测试流程进行。Legacy 论坛通道的绑定邮箱由 OAuth Center 的 `/api/user` 返回；MAS 通道的 userinfo 端点不返回邮箱，绑定邮箱通过 MAS 管理 API（`GET /api/admin/v1/user-emails`）核验，因此启用该通道需同时启用 MAS 的 `adminapi` 资源并配置 `MATRIX_API_TOKEN`。
 
-#### 配置论坛账号免考（Flarum 提供方）
+#### 配置论坛账号免考（Flarum 提供方，Legacy 模式，已弃用）
 
-1. 在 Flarum 的 OAuth Center 插件管理面板中创建一个新的应用（不要与管理员登录应用混用），回调地址填 `https://你的部署网站/oauth-forum.php`，作用域选择默认的 `user.read`。
-2. 将自动生成的 ID 和私钥分别填入 `config.php` 中的 `FORUM_OAUTH_CLIENT_ID` 与 `FORUM_OAUTH_CLIENT_SECRET`，并将 `FORUM_OAUTH_ENABLED` 设置为 `true`。
+> 该功能已标记为弃用，仅在 `FLARUM_LEGACY_MODE = true` 的 Legacy 模式（Flarum 1.x + OAuth Center）下可用；Flarum 2.x 默认模式下不会显示入口，系统也不再做 Flarum 2.x 版的系统内实现。对于 Flarum 2.x，请在 MAS 中直接配置 OIDC 端点。
+
+1. 在 Flarum 1.x 的 OAuth Center 插件管理面板中创建一个新的应用（不要与管理员登录应用混用），回调地址填 `https://你的部署网站/oauth-forum.php`，作用域选择默认的 `user.read`。
+2. 将自动生成的 ID 和私钥分别填入 `config.php` 中的 `FORUM_OAUTH_CLIENT_ID` 与 `FORUM_OAUTH_CLIENT_SECRET`，并将 `FORUM_OAUTH_ENABLED` 设置为 `true`，同时确保 `FLARUM_LEGACY_MODE` 为 `true`。
 
 > 说明：OAuth Center 插件会用自己的控制器覆盖 Flarum 的 `GET /api/user` 端点，返回平铺的 JSON（`{"id":7,"username":"...","email":"...",...}`，无 `data`/`attributes` 包裹）。本系统已同时兼容该平铺形态与标准 JSON:API 信封形态，无需额外配置。
 
@@ -261,7 +274,7 @@ CREATE TABLE `blacklist_devices` (
 
 如需重置动态注册的客户端，删除 `mas_oauth_clients` 数据表中的记录即可，下一次点击「使用 Matrix 账号登录」时会重新注册。
 
-如果 `FORUM_OAUTH_ENABLED` 或 `MAS_OAUTH_ENABLED` 为 `false`（或未填写有效的论坛 OAuth 客户端凭据），对应的免考入口不会在信息登记页面显示。
+如果 `MAS_OAUTH_ENABLED` 为 `false`，对应的 Matrix 账号免考入口不会在信息登记页面显示；`FORUM_OAUTH_ENABLED` 仅在 Legacy 模式（`FLARUM_LEGACY_MODE = true`）下生效，在默认 Flarum 2.x 模式下对应的论坛账号免考入口始终不会显示。
 
 ### 管理面板
 
@@ -271,8 +284,8 @@ CREATE TABLE `blacklist_devices` (
 
 管理面板只能通过 OAuth 登录访问：
 
-- **使用社区论坛登录**：需同时满足以下两个条件（缺一不可）：
-  1. 论坛账号属于 `ADMIN_GROUP_ID`（默认 `1`，即论坛管理员组）对应的用户组；
+- **使用社区论坛登录**：默认使用 Flarum 2.x 内置 OAuth Provider（Legacy 模式使用 Flarum 1.x OAuth Center），需同时满足以下两个条件（缺一不可）：
+  1. 论坛账号属于 `ADMIN_GROUP_ID`（默认 `1`，即论坛管理员组）对应的用户组（通过 Flarum REST API `GET /api/users/{id}?include=groups` 校验）；
   2. 在登录后的验证页面填写的千万桥（MAS）用户名具备 `admin` 属性（通过 MAS 管理 API 校验）。
 - **使用 Matrix 登录**：仅需满足 Matrix 账号具备 `admin` 属性（需将 `ADMIN_MAS_OAUTH_ENABLED` 设为 `true`；动态注册的 MAS 客户端已包含回调地址 `https://你的部署网站/admin/oauth-matrix.php`，若沿用静态注册则需手动为该客户端追加该回调地址）。
 
@@ -366,7 +379,6 @@ CREATE TABLE `blacklist_devices` (
 - [x] 完美支持 Flarum 内置 API 接口和 FoF Doorman 插件自带 API 接口
 - [x] 支持 Matrix 实例注册测试通道（基于 Matrix Authentication Service 管理 API）
 - [x] 支持 Matrix 账号 OAuth 登录免考论坛测试中的基本礼仪题（MAS 作为 OAuth 提供方）
-- [x] 支持论坛账号 OAuth 登录免考 Matrix 礼仪测试（OAuth Center 作为 OAuth 提供方）
 - [x] 管理面板：数据统计、测试信息、题目管理（手动录入 / 编辑 / 删除 / Markdown 表格导入导出）、黑名单管理
 - [x] 管理面板双平台管理员校验（论坛 OAuth 路径需同时为论坛管理员与千万桥管理员）
 - [x] 系统 REST API（`/api/v1/...`，覆盖管理端与完整考试流程、API 密钥、作用域、限流、审计日志）
@@ -380,9 +392,9 @@ CREATE TABLE `blacklist_devices` (
 <!-- 贡献 -->
 ## 贡献
 
-贡献让开源社区成为了一个非常适合学习、互相激励和创新的地方。你所做出的任何贡献都是**受人尊敬**的。
+贡献让自由软件社区成为了一个非常适合学习、互相激励和创新的地方。你所做出的任何贡献都是**受人尊敬**的。
 
-如果你有好的建议，请复刻（Fork）本仓库并且创建一个拉取请求（Pull Request）。你也可以简单地创建一个议题（Issue），并且添加标签「enhancement」。不要忘记给项目点一个 Star！再次感谢！
+如果你有好的建议，请复刻（Fork）本仓库并且创建一个拉取请求（Pull Request）。你也可以简单地创建一个议题（Issue），并且添加适合的标签。不要忘记给项目点一个 Star！再次感谢！
 
 1. 复刻（Fork）本项目
 2. 创建你的 Feature 分支 (`git checkout -b feature/AmazingFeature`)
@@ -395,7 +407,7 @@ CREATE TABLE `blacklist_devices` (
 <!-- 许可证 -->
 ## 许可证
 
-根据 LGPL-3.0-or-later 许可证分发。LGPL-3.0 的完整副本请见 [LICENSE](LICENSE)，GPL-3.0 的完整副本请见 [LICENSE.GPL-3.0](LICENSE.GPL-3.0)。
+根据 LGPL-3.0-or-later 许可证分发。LGPL-3.0 的完整副本请见 [LICENSE](LICENSE)，GPL-3.0 的完整副本请见 [LICENSE-GPL](LICENSE-GPL)。
 
 <p align="right">(<a href="#top">回到顶部</a>)</p>
 
